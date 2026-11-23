@@ -36,6 +36,7 @@ import (
 
 	provisioningv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/provisioning/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/sign"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 	sestore "github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/sourceevidence/store"
@@ -45,6 +46,7 @@ import (
 )
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	approver := flag.String("approver", "", "approver id — it goes inside the signature so verification is bound to this person")
 	dsn := flag.String("dsn", "", "Postgres DSN (read-only) for the source evidence store and the history; required when an action is based only on source evidence or a guide was chosen for some evidence")
 	guideDir := flag.String("guide-dir", "", "local guide catalog; required when the plan names a guide — every guide is checked by hash before signing")

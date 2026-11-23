@@ -24,11 +24,13 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/pgschema"
 
 	provisioningv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/provisioning/v1"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/version"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-provisioning/pkg/provisioning"
 )
 
 func main() {
+	version.ExitIfRequested(os.Args[1:]) // 단독 --version·-version만 처리한다. 섞인 호출은 아래 규칙대로
 	initSchema := flag.Bool("init-schema", false, "create the provisioning-record table in one transaction and exit; run it as the schema owner, and again after each upgrade")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pqcota-records [node] | pqcota-records -init-schema")
