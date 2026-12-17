@@ -36,7 +36,8 @@ func TestRenderOpenSSLConfigOnly(t *testing.T) {
 	}
 }
 
-// OpenSSL provider-inject (3.0–3.4): provider 모듈 로드 + 활성화 + 그룹(프로비저닝 설계 §4.1).
+// OpenSSL provider-inject (3.0+): provider 모듈 로드 + 활성화 + 그룹(프로비저닝 설계 §4.1).
+// 머리말이 판 상한을 적지 않는지도 본다. 생성기는 OpenSSL 판을 보지 않으므로 3.5+ 노드에도 같은 조각이 간다.
 func TestRenderOpenSSLProviderInject(t *testing.T) {
 	art := provisioning.Render(action(commonv1.CryptoRuntime_CRYPTO_RUNTIME_OPENSSL,
 		provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT, "ML-KEM (FIPS 203)", "oqsprovider"))
@@ -44,6 +45,9 @@ func TestRenderOpenSSLProviderInject(t *testing.T) {
 		if !strings.Contains(art, want) {
 			t.Errorf("the provider-inject fragment is missing %q:\n%s", want, art)
 		}
+	}
+	if !strings.Contains(art, "OpenSSL 3.0+ provider injection") || strings.Contains(art, "3.0-3.4") {
+		t.Errorf("the header must say 3.0+ and carry no upper bound:\n%s", art)
 	}
 }
 
