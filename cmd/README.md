@@ -4,7 +4,7 @@ English · [한국어](README.ko.md)
 
 The CLIs (Go binaries) of the provisioning stage. They **attach an approval signature** to a finalized plan, **generate an Ansible playbook** from that plan, and **persist the rollback basis**. They are sorted into four categories.
 
-**Every command prints its version with `--version` (or `-version`) given alone**, for example `pqcota-provision v0.26.0 (go1.26.12 linux/amd64)`, and does nothing else. A build that is not a release says `not a release build`. The source commit is in the release manifest, not in this line. Given together with other arguments, `--version` is read like any other argument.
+**Every command prints its version with `--version` (or `-version`) given alone**, for example `pqcota-provision v0.26.1 (go1.26.12 linux/amd64)`, and does nothing else. A build that is not a release says `not a release build`. The source commit is in the release manifest, not in this line. Given together with other arguments, `--version` is read like any other argument.
 
 **The generator decides all of the playbook's content and order.** What the user does is run it with their own Ansible. There is no remote execution engine of our own.
 
