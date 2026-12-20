@@ -20,7 +20,10 @@ import (
 
 // knownFormats — 아는 지문 규격. 모르는 값은 잘못된 참조다 — 다른 규칙으로 계산한 값을 이 규칙으로
 // 찾으면 우연히 맞거나 못 찾을 뿐 무엇도 말하지 못한다.
-var knownFormats = map[string]bool{history.SnapshotContentFormatV1: true}
+//
+// v2(v0.29.0)는 저장된 v2로 찾는다. v0.29.0 전에 쓴 스냅샷에는 v2가 없어 찾히지 않는다. v1은 v2가 가르는 내용을
+// 가르지 못할 수 있다. 그래서 v1 참조가 내용이 다른 스냅샷 둘 이상에 맞으면 고르지 않고 풀지 않는다(모호한 참조).
+var knownFormats = map[string]bool{history.SnapshotContentFormatV1: true, history.SnapshotContentFormatV2: true}
 
 // reasonNotLookedUp — 찾지 않았다. --dsn이 없다. 못 찾은 것이 아니므로 불완전이 아니다.
 const reasonNotLookedUp = "not looked up (no history to look in)"
@@ -45,7 +48,8 @@ func ValidateReference(r *provisioningv1.SnapshotReference) error {
 			return fmt.Errorf("content reference needs format_version, digest and ruleset_version — all three")
 		}
 		if !knownFormats[c.GetFormatVersion()] {
-			return fmt.Errorf("unknown snapshot content format %q — this build knows %s", c.GetFormatVersion(), history.SnapshotContentFormatV1)
+			return fmt.Errorf("unknown snapshot content format %q — this build knows %s and %s", c.GetFormatVersion(),
+				history.SnapshotContentFormatV1, history.SnapshotContentFormatV2)
 		}
 		if !isHex64(c.GetDigest()) {
 			return fmt.Errorf("content digest must be 64 lowercase hex characters, got %q", c.GetDigest())
@@ -94,7 +98,25 @@ func ResolveReference(lookup history.SnapshotLookup, r *provisioningv1.SnapshotR
 		}
 	case *provisioningv1.SnapshotReference_Content:
 		c := ref.Content
-		snap, err = lookup.ByContentHashV1(r.GetSourceNodeId(), c.GetRulesetVersion(), c.GetDigest())
+		v2, ok := lookup.(history.SnapshotLookupV2)
+		if !ok {
+			// v1 참조가 모호한지 가릴 수 없는 이력이다. 가장 최근 것으로 풀면 다른 내용을 근거로 삼을 수 있다.
+			out.Reason = "this history cannot look up content references by every snapshot they match — refer by snapshot_id"
+			return out
+		}
+		if c.GetFormatVersion() == history.SnapshotContentFormatV2 {
+			snap, err = v2.ByContentHashV2(r.GetSourceNodeId(), c.GetRulesetVersion(), c.GetDigest())
+			break
+		}
+		var all []*history.Snapshot
+		all, err = v2.SnapshotsByContentHashV1(r.GetSourceNodeId(), c.GetRulesetVersion(), c.GetDigest())
+		if err == nil && len(all) > 0 {
+			if why := ambiguousV1(all); why != "" {
+				out.Reason = why
+				return out
+			}
+			snap = all[0] // 내용이 하나다 — 같은 내용의 행이 여럿이면(업그레이드 자국) 가장 최근 것
+		}
 	}
 	if err != nil {
 		out.Reason = "history lookup failed: " + err.Error()
@@ -112,15 +134,37 @@ func ResolveReference(lookup history.SnapshotLookup, r *provisioningv1.SnapshotR
 	return out
 }
 
+// ambiguousV1 — v1 지문이 같은 스냅샷들(최근 것부터)의 내용이 둘 이상이면 그 사유. 내용은 v2로 가른다. 저장된 v2가
+// 아니라 내용으로 다시 계산한다 — v0.29.0 전에 쓴 행은 v2 열이 비었어도 내용은 있다.
+func ambiguousV1(all []*history.Snapshot) string {
+	var ids []string
+	seen := map[string]bool{}
+	for _, s := range all {
+		ids = append(ids, s.ID)
+		seen[history.ContentHashV2(s)] = true
+	}
+	if len(seen) < 2 {
+		return ""
+	}
+	return fmt.Sprintf("ambiguous reference: this %s digest matches %d snapshots with different content (%s) — "+
+		"the v1 format cannot tell them apart; refer by %s or by snapshot_id",
+		history.SnapshotContentFormatV1, len(seen), strings.Join(ids, ", "), history.SnapshotContentFormatV2)
+}
+
 // notFoundReason — 못 찾았을 때 가능한 이유를 **값으로** 알린다. 추측을 사람에게 떠넘기지 않는다.
 func notFoundReason(r *provisioningv1.SnapshotReference) string {
 	switch ref := r.GetReference().(type) {
 	case *provisioningv1.SnapshotReference_SnapshotId:
 		return fmt.Sprintf("no snapshot %s in this history — a different history, or the id was never ingested here", ref.SnapshotId)
 	case *provisioningv1.SnapshotReference_Content:
-		return fmt.Sprintf("no snapshot on node %q with ruleset %s and this digest — possible causes: a different history; "+
+		why := fmt.Sprintf("no snapshot on node %q with ruleset %s and this digest — possible causes: a different history; "+
 			"the node was ingested under another name; the ruleset differs (%s here); the asset-scope policy differed so the excluded count differs; "+
 			"or the result set differs", r.GetSourceNodeId(), ref.Content.GetRulesetVersion(), ref.Content.GetRulesetVersion())
+		if ref.Content.GetFormatVersion() == history.SnapshotContentFormatV2 {
+			why += "; or the snapshot was stored before v0.29.0, which keeps no " + history.SnapshotContentFormatV2 + " value (refer by " +
+				history.SnapshotContentFormatV1 + " or snapshot_id)"
+		}
+		return why
 	}
 	return "not found"
 }
