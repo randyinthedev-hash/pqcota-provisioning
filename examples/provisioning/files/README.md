@@ -24,7 +24,7 @@ Having copied a file is different from **the intended thing having happened** (t
 ./examples/provisioning/files/verify-registration.sh jca-native-config-only
 ```
 
-The output shows three things: the **provider order** after the fragment is applied, **which provider the target algorithms (ML-KEM, ML-DSA) actually come from**, and a **before and after comparison** of what the fragment did to the list.
+The output shows three things: the **provider order** after the fragment is applied, **which provider the JVM selects for the target algorithms (ML-KEM, ML-DSA)**, for each service type such as `KeyPairGenerator`, `KEM` and `Signature`, and a **before and after comparison** of what the fragment did to the list.
 
 That comparison reveals one important fact: `security.provider.2=` does **not insert, it replaces that slot.** On JDK 21 the `SunRsaSign` that was originally number 2 drops out of the list, and the RSA services move to the new provider's implementation. To avoid pushing it out, you have to shift the later numbers down by one in the target node's `java.security` before inserting. That requires knowing that node's original, so the tool does not do it for you.
 

@@ -24,7 +24,7 @@ OpenSSL provider(`oqsprovider.so`)는 받아 올 수 없습니다. 배포판과 
 ./examples/provisioning/files/verify-registration.sh jca-native-config-only
 ```
 
-출력은 세 가지를 보여 줍니다. 조각을 적용한 뒤의 **provider 순서**, **목표 알고리즘(ML-KEM, ML-DSA)이 실제로 어느 provider에서 오는지**, 그리고 조각이 목록에 한 일의 **전후 비교**입니다.
+출력은 세 가지를 보여 줍니다. 조각을 적용한 뒤의 **provider 순서**, **목표 알고리즘(ML-KEM, ML-DSA)에 JVM이 어느 provider를 선택하는지**(`KeyPairGenerator`, `KEM`, `Signature` 같은 서비스 종류별), 그리고 조각이 목록에 한 일의 **전후 비교**입니다.
 
 그 비교는 중요한 사실 하나를 드러냅니다. `security.provider.2=`는 **끼워 넣는 것이 아니라 그 자리를 대체합니다.** JDK 21에서는 원래 2번이던 `SunRsaSign`이 목록에서 빠지고 RSA 서비스가 새 provider의 구현으로 옮겨 갑니다. 밀어내지 않으려면 끼워 넣기 전에 대상 노드의 `java.security`에서 뒤쪽 번호를 하나씩 내려야 합니다. 그러려면 그 노드의 원본을 알아야 하므로 도구가 대신 하지 않습니다.
 

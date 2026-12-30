@@ -63,18 +63,54 @@ cp "$JAR" "$work/BC.jar"
 #    노드에서 조각을 병합해 적용하는 것과 같은 효과라, 시스템 파일을 건드리지 않고 확인할 수 있다.
 cat >"$work/Show.java" <<'EOF'
 import java.security.*;
+import java.util.*;
 public class Show {
+  // 알고리즘 하나에 서비스가 여럿이고(KeyPairGenerator·KeyFactory·KEM·Signature …) 종류마다 맡는 provider가 다를 수 있다.
+  // 등록된 목록만으로는 누가 뽑히는지 말할 수 없으므로, 그 종류의 getInstance를 실제로 불러 뽑힌 provider를 묻는다.
+  static String selected(String type, String alg) throws Exception {
+    if (type.equals("KEM")) { // KEM에는 getProvider가 없고, 키를 받을 때 provider가 정해진다. 없는 JDK(11 등)에서도 컴파일되도록 리플렉션으로 부른다
+      Object kem = Class.forName("javax.crypto.KEM").getMethod("getInstance", String.class).invoke(null, alg);
+      Object enc = kem.getClass().getMethod("newEncapsulator", PublicKey.class).invoke(kem, key(alg).getPublic());
+      return enc.getClass().getMethod("providerName").invoke(enc) + " (for a key from the selected KeyPairGenerator)";
+    }
+    if (type.equals("Signature")) { // 서명도 키를 받을 때 정해진다
+      Signature s = Signature.getInstance(alg);
+      s.initSign(key(alg).getPrivate());
+      return s.getProvider().getName() + " (for a key from the selected KeyPairGenerator)";
+    }
+    for (String pkg : new String[]{"java.security.", "javax.crypto."}) {
+      Class<?> c;
+      try { c = Class.forName(pkg + type); } catch (ClassNotFoundException e) { continue; }
+      Object o = c.getMethod("getInstance", String.class).invoke(null, alg);
+      String name = ((Provider) c.getMethod("getProvider").invoke(o)).getName();
+      return type.equals("Cipher") ? name + " (before a key is given)" : name;
+    }
+    return null; // 물어볼 API가 없는 종류
+  }
+  static KeyPair key(String alg) throws Exception { return KeyPairGenerator.getInstance(alg).generateKeyPair(); }
+
   public static void main(String[] a) throws Exception {
     System.out.println("── registered provider order (after the fragment) ──");
     int i = 1;
     for (Provider p : Security.getProviders()) System.out.printf("  %d. %s %s%n", i++, p.getName(), p.getVersionStr());
-    System.out.println("── is the target algorithm actually provided ──");
+    System.out.println("── which provider the JVM selects for the target algorithm, per service type ──");
+    Set<String> types = new TreeSet<>();
+    for (Provider p : Security.getProviders()) for (Provider.Service s : p.getServices()) types.add(s.getType());
     for (String alg : new String[]{"ML-KEM", "ML-KEM-768", "ML-DSA"}) {
-      String where = null;
-      for (Provider p : Security.getProviders())
-        for (Provider.Service s : p.getServices())
-          if (s.getAlgorithm().equalsIgnoreCase(alg)) { where = p.getName() + " (" + s.getType() + ")"; break; }
-      System.out.printf("  %-12s %s%n", alg, where == null ? "none" : "→ " + where);
+      System.out.println("  " + alg);
+      boolean any = false;
+      for (String type : types) {
+        List<String> reg = new ArrayList<>();
+        for (Provider p : Security.getProviders()) if (p.getService(type, alg) != null) reg.add(p.getName());
+        if (reg.isEmpty()) continue;
+        any = true;
+        String who;
+        try { who = selected(type, alg); who = who == null ? "selection not checked" : "selected: " + who; }
+        catch (java.lang.reflect.InvocationTargetException e) { who = "selection failed: " + e.getCause(); }
+        catch (Exception e) { who = "selection failed: " + e; }
+        System.out.printf("    %-20s %s; registered by: %s%n", type, who, String.join(", ", reg));
+      }
+      if (!any) System.out.println("    none");
     }
   }
 }
@@ -105,11 +141,13 @@ echo
 echo "── what the fragment did to the provider list (without → with) ──"
 # diff는 차이가 있으면 1로 끝난다 — pipefail이 켜져 있어 그 값이 파이프라인 결과가 된다.
 # 그래서 결과를 먼저 담고 나서 판단한다(그러지 않으면 차이가 있는데도 "차이 없음"이 함께 찍힌다).
-changed=$(diff <(sed -n '/registered provider order/,/is the target algorithm/p' "$work/before.txt") \
-	<(sed -n '/registered provider order/,/is the target algorithm/p' "$work/after.txt") |
+changed=$(diff <(sed -n '/registered provider order/,/which provider the JVM selects/p' "$work/before.txt") \
+	<(sed -n '/registered provider order/,/which provider the JVM selects/p' "$work/after.txt") |
 	sed 's/^</  dropped:/; s/^>/  added:  /' | grep -E 'dropped|added' || true)
 [ -n "$changed" ] && echo "$changed" || echo "  (no difference)"
-echo
-echo '※ security.provider.2 **takes over slot 2 instead of inserting** — the comparison above shows the'
-echo "   provider that used to be number 2 dropping off. Its services (RSA on JDK defaults) move to the"
-echo "   new provider's implementation. That is the blast radius of a global change."
+if [ -n "$changed" ]; then
+	echo
+	echo '※ security.provider.2 **takes over slot 2 instead of inserting** — the comparison above shows the'
+	echo "   provider that used to be number 2 dropping off. Its services (RSA on JDK defaults) move to the"
+	echo "   new provider's implementation. That is the blast radius of a global change."
+fi
