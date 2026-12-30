@@ -148,6 +148,7 @@ changed=$(diff <(sed -n '/registered provider order/,/which provider the JVM sel
 if [ -n "$changed" ]; then
 	echo
 	echo '※ security.provider.2 **takes over slot 2 instead of inserting** — the comparison above shows the'
-	echo "   provider that used to be number 2 dropping off. Its services (RSA on JDK defaults) move to the"
-	echo "   new provider's implementation. That is the blast radius of a global change."
+	echo "   provider that used to be number 2 dropping off. Its services (RSA on JDK defaults) do not"
+	echo "   necessarily all move to the new provider: for each algorithm and service type the JVM selects among"
+	echo "   the providers that are left, and there may be none. That is the blast radius of a global change."
 fi

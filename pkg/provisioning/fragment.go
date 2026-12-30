@@ -46,10 +46,10 @@ func isInject(a *provisioningv1.RemediationAction) bool {
 }
 
 // isGenerated — 배치될 조각이 도구가 만든 것과 같은가(비었거나, FillPlan이 채운 그대로거나). JCA 주입은
-// v0.30.0에서 조각이 바뀌었으므로 그 전 판이 채운 것도 알아본다.
+// v0.30.0에서 조각이 바뀌었으므로 그 전 판이 채운 것도 알아본다(isOldJCAInject).
 func isGenerated(a *provisioningv1.RemediationAction) bool {
 	cfg := ActionConfig(a)
-	return cfg == Render(a) || isJCA(a) && isInject(a) && cfg == jcaInjectBeforeV030(a)
+	return cfg == Render(a) || isJCA(a) && isInject(a) && isOldJCAInject(a, cfg)
 }
 
 // setting — 조각의 살아 있는(주석이 아닌) 설정 한 줄. section은 openssl.cnf에만 있다.

@@ -226,8 +226,8 @@ func TestGeneratedJCAFragmentsSetNoGroups(t *testing.T) {
 }
 
 // ★ `security.provider.2=`는 **끼워 넣지 않고 그 자리를 대체한다** — 실측: JDK 21에서 이 줄을
-// 적용하면 provider 목록이 12개 그대로이고 원래 2번이던 SunRsaSign이 사라진다(RSA 서비스가 새
-// provider로 넘어간다). 삽입처럼 읽히는 문구를 쓰면 생성물이 거짓말을 한다.
+// 적용하면 provider 목록이 12개 그대로이고 원래 2번이던 SunRsaSign이 사라진다. 그 서비스가 모두
+// 새 provider로 가지는 않고, 뽑히는 provider도 알고리즘과 서비스 종류마다 다르다. 삽입처럼 읽히는 문구를 쓰면 생성물이 거짓말을 한다.
 func TestProviderSlotReplacementIsStated(t *testing.T) {
 	bc := action(commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA,
 		provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT, "ML-KEM (FIPS 203)", "BC")
@@ -235,9 +235,15 @@ func TestProviderSlotReplacementIsStated(t *testing.T) {
 	if !strings.Contains(out, "security.provider.2=") {
 		t.Fatalf("the registration line is missing:\n%s", out)
 	}
-	for _, want := range []string{"takes over slot 2", "SunRsaSign", "renumber the entries"} {
+	for _, want := range []string{"takes over slot 2", "SunRsaSign", "renumber the entries", "depends on the\n#   algorithm and the service type", "may be none"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the fragment does not state that it takes over the slot (%q):\n%s", want, out)
+		}
+	}
+
+	for _, bad := range []string{"dispatched first", "moves RSA services"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("조각이 단정하면 안 된다(%q):\n%s", bad, out)
 		}
 	}
 

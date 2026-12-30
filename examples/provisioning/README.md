@@ -47,7 +47,7 @@ These are the typical pairings, not a rule the tool applies: the generator follo
 
 **The point**: `providerChoice` **decides the registration class name.** Whether it is BC or BC-FJA depending on regulation is a judgement made at the plan stage.
 
-> JCA `PROVIDER_INJECT` always registers at **priority 2**. JCA lets the provider earlier in the list serve first, so putting it later means **nothing changes** even though the JAR is there.
+> JCA `PROVIDER_INJECT` always registers at **priority 2**. The line replaces that slot. Which provider is actually selected depends on the algorithm and the service type: with BC in slot 2 on Temurin 21.0.13, ML-KEM comes from BC, but ML-DSA comes from the JDK's own SUN in slot 1.
 
 ## Custom providers
 

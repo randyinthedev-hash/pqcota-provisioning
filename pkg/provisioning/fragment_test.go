@@ -9,6 +9,7 @@ package provisioning_test
 // 알리고(security.provider.3인데 2번 자리 경고), 있는 문제를 놓쳤다(Groups가 주석인데 조용함).
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -157,7 +158,7 @@ func TestProviderWarningsReadThePlacedFragment(t *testing.T) {
 		{"모르는 이름이지만 조각에 클래스가 있다", "acme", "", "security.provider.4=com.acme.P\n", "takes over slot 4", ""},
 		{"아는 이름이지만 조각은 placeholder", "BC", "", "security.provider.4=<acme: check>\n", "takes over slot 4", "still holds a placeholder"},
 		{"클래스를 적었지만 조각은 placeholder", "acme", "com.acme.P", "security.provider.4=<acme: check>\n", "takes over slot 4", "still holds a placeholder"},
-		{"생성, 아는 이름", "BC", "", "", "takes over slot 2** — whatever was provider 2 (usually SunRsaSign", ""},
+		{"생성, 아는 이름", "BC", "", "", "(usually SunRsaSign on JDK defaults) drops off the list. Its services do not necessarily all move", ""},
 		{"생성, 모르는 이름", "acme", "", "", "takes over slot 2", "provider_class is unset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,41 +245,55 @@ func TestWarningsFollowEachActionsLevel(t *testing.T) {
 	}
 }
 
-// v0.29.1까지의 도구가 만든 조각이 계획에 저장되어 있으면, 그대로 놓되 도구가 만든 것으로 판정한다. 그러지
-// 않으면 목표가 빈 옛 계획의 빈칸이 판을 올린 것만으로 사라진다.
-func TestStoredFragmentsOfEarlierVersions(t *testing.T) {
-	const kem = "jdk.tls.namedGroups=X25519MLKEM768,x25519\n"
-	const none = "# jdk.tls.namedGroups: the target is not a hybrid KEM group (signature or unknown) — set this by hand\n"
-	old := func(a *provisioningv1.RemediationAction, line string) string {
-		out := provisioning.Render(a)
-		at := strings.LastIndex(strings.TrimRight(out, "\n"), "\n") + 1
-		if !strings.Contains(out[at:], "does not change the groups") {
-			t.Fatalf("전제가 틀렸다 — 주입 조각의 끝 줄이 그룹 안내여야 한다:\n%s", out)
-		}
-		return out[:at] + line
+// 옛 도구가 만든 조각이 계획에 저장되어 있으면, 그대로 놓되 도구가 만든 것으로 판정한다. 그러지 않으면 목표가
+// 비었거나 모르는 이름인 옛 계획의 빈칸이 판을 올린 것만으로 사라진다. 본문은 **배포본이 낸 것**이다
+// (testdata/jca-inject/README.md). 지금 코드로 만들면 둘이 함께 틀려도 통과한다.
+func TestStoredFragmentsOfPublishedVersions(t *testing.T) {
+	cases := map[string]struct{ target, choice, class, gap, noClass string }{
+		"bc-mlkem":         {mlkem, "BC", "", "", ""},
+		"bc-unset":         {"", "BC", "", "target_algorithm is unset", ""},
+		"bc-unknown":       {"no-such-alg", "BC", "", "does not resolve", ""},
+		"bc-signature":     {"ML-DSA (FIPS 204)", "BC", "", "signature algorithm", ""},
+		"bcfips-mlkem":     {mlkem, "BCFIPS", "", "", ""},
+		"acme-noclass":     {mlkem, "acme", "", "", "provider_class is unset"},
+		"acme-class-unset": {"", "acme", "com.acme.P", "target_algorithm is unset", ""},
+		"default-mlkem":    {mlkem, "", "", "", ""},
 	}
-	for _, tc := range []struct{ name, choice, target, line, groups, class string }{
-		{"BC, ML-KEM", "BC", mlkem, kem, "", ""},
-		{"BC, 목표 없음", "BC", "", none, "target_algorithm is unset", ""},
-		{"BC, 모르는 목표", "BC", "no-such-alg", none, "does not resolve", ""},
-		{"모르는 provider", "acme", mlkem, kem, "", "provider_class is unset"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a := fragAction("a1", fJCA, fInject, tc.target, "")
-			a.ProviderChoice = tc.choice
-			a.ConfigArtifact = old(a, tc.line)
-			for want, w := range map[string][]string{
-				"g" + tc.groups: provisioning.TargetAlgorithmWarningsAt(planOf(a), fL2),
-				"c" + tc.class:  provisioning.ProviderClassWarningsAt(planOf(a), fL2),
-			} {
-				if want = want[1:]; want == "" && len(w) != 0 || want != "" && (len(w) != 1 || !strings.Contains(w[0], want)) {
-					t.Errorf("기대 %q: %v", want, w)
+	for _, version := range []string{"v0.10.0", "v0.29.1"} {
+		files, err := os.ReadDir("testdata/jca-inject/" + version)
+		if err != nil || len(files) != len(cases) {
+			t.Fatalf("%s: 본문 %d개, 기대 %d개: %v", version, len(files), len(cases), err)
+		}
+		for name, tc := range cases {
+			t.Run(version+"/"+name, func(t *testing.T) {
+				raw, err := os.ReadFile("testdata/jca-inject/" + version + "/" + name + ".txt")
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if pb := provisioning.GenerateProvisioningPlaybook(planOf(a), fL2); !strings.Contains(pb, "          "+strings.TrimRight(tc.line, "\n")) {
-				t.Errorf("저장된 조각은 고치지 않고 놓아야 한다:\n%s", pb)
-			}
-		})
+				a := fragAction("a1", fJCA, fInject, tc.target, string(raw))
+				a.ProviderChoice, a.ProviderClass = tc.choice, tc.class
+				check := func(what, want string, w []string) {
+					if want == "" && len(w) != 0 || want != "" && (len(w) != 1 || !strings.Contains(w[0], want)) {
+						t.Errorf("%s: 기대 %q: %v", what, want, w)
+					}
+				}
+				check("목표", tc.gap, provisioning.TargetAlgorithmWarningsAt(planOf(a), fL2))
+				check("등록", tc.noClass, provisioning.ProviderClassWarningsAt(planOf(a), fL2))
+				// 저장된 조각은 한 글자도 고치지 않고 놓는다.
+				var in strings.Builder
+				for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+					in.WriteString("          " + line + "\n")
+				}
+				if pb := provisioning.GenerateProvisioningPlaybook(planOf(a), fL2); !strings.Contains(pb, "        content: |\n"+in.String()) || strings.Count(pb, "content: |") != 1 {
+					t.Errorf("저장된 조각이 그대로 놓이지 않았다:\n%s", pb)
+				}
+				// 한 글자라도 손댔으면 사람이 쓴 것이다. 그룹 줄과 목표로는 세지 않는다.
+				if tc.gap != "" && tc.gap != "signature algorithm" {
+					a.ConfigArtifact = strings.Replace(string(raw), "# stage the JAR", "# Stage the JAR", 1)
+					check("손댄 조각", "", provisioning.TargetAlgorithmWarningsAt(planOf(a), fL2))
+				}
+			})
+		}
 	}
 }
 

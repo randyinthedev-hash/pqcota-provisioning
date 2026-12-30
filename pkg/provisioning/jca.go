@@ -71,16 +71,6 @@ func jcaConfigOnly(target string) string {
 	return b.String()
 }
 
-// jcaInjectBeforeV030 — v0.29.1까지의 도구가 만들던 주입 조각. 계획에 저장되어 있을 수 있어, 그것을 사람이
-// 쓴 조각과 가르는 데만 쓴다(isGenerated). 끝 줄만 다르다.
-func jcaInjectBeforeV030(a *provisioningv1.RemediationAction) string {
-	line := "# jdk.tls.namedGroups: the target is not a hybrid KEM group (signature or unknown) — set this by hand\n"
-	if group := hybridGroup(a.GetTargetAlgorithm()); group != "" {
-		line = "jdk.tls.namedGroups=" + group + ",x25519\n"
-	}
-	return strings.TrimSuffix(Render(a), jcaGroupsNote) + line
-}
-
 func jcaProviderInject(target, choice, explicitClass string) string {
 	class, exact := providerClass(choice, explicitClass)
 	var b strings.Builder
@@ -101,18 +91,20 @@ func jcaProviderInject(target, choice, explicitClass string) string {
 	fmt.Fprintf(&b, "# JAR staged at: %s (the playbook puts it there)\n", ModulePath(choice, true))
 	b.WriteString("#   JDK 8  : put it in $JAVA_HOME/jre/lib/ext, or on the app classpath\n")
 	b.WriteString("#   JDK 9+ : there is no lib/ext — put it on the classpath or --module-path\n")
-	// 우선순위 N: 디스패치 체인 진입 보장 위해 상위(2)에 둔다. 전역 변경이라 blast radius가 있다(프로비저닝 설계 §4.2).
+	// 앞자리(2)에 둔다. 뒤로 갈수록 앞선 provider가 뽑히기 쉽다. 2번도 1번보다는 뒤다 —
+	// Temurin 21·25에서 BC를 2번에 둬도 ML-DSA는 1번의 SUN이 뽑혔다. 전역 변경이다(프로비저닝 설계 §4.2).
 	//
 	// ★ 이 줄은 **끼워 넣지 않고 그 자리를 차지한다**(실측: JDK 21에서 provider.2를 이 값으로 두면
 	// 원래 2번이던 SunRsaSign이 목록에서 사라진다 — 12개가 12개 그대로이고 이름만 바뀐다). 삽입처럼
 	// 읽히게 적으면 거짓말이 되므로 조각에 그렇게 적는다. 밀어내지 않고 넣으려면 뒤 번호를 전부
 	// 한 칸씩 미뤄야 하는데, 그러려면 그 노드의 java.security 원본을 알아야 한다 — 도구는 모른다(§2.5).
 	fmt.Fprintf(&b, "security.provider.2=%s\n", class)
-	b.WriteString("# ↑ priority 2 — so PQC algorithms are dispatched first (providers are consulted in order, so the earlier one serves an algorithm first).\n")
-	b.WriteString("# ⚠ this line **takes over slot 2** (it does not insert). Whatever was provider 2\n")
-	b.WriteString("#   drops off the list — on JDK defaults that is usually SunRsaSign, which moves RSA services\n")
-	b.WriteString("#   over to this provider's implementation. To avoid displacing it, renumber the entries below\n")
-	b.WriteString("#   by one in the target node's java.security first, then add this line.\n")
+	b.WriteString("# ⚠ this line **takes over slot 2** (it does not insert). Which provider is actually selected depends on the\n")
+	b.WriteString("#   algorithm and the service type.\n")
+	b.WriteString("#   Whatever was provider 2 drops off the list — on JDK defaults that is usually SunRsaSign. Its services do\n")
+	b.WriteString("#   not necessarily all move to this provider: for each one the JVM selects among the providers that are\n")
+	b.WriteString("#   left, and there may be none. To avoid displacing it, renumber the entries below by one in the target node's\n")
+	b.WriteString("#   java.security first, then add this line.\n")
 	b.WriteString(jcaGroupsNote)
 	return b.String()
 }

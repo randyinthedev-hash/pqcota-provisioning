@@ -298,7 +298,7 @@ func ProviderSlotWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv
 			if regs[0].slot == "2" {
 				usual = " (usually SunRsaSign on JDK defaults)"
 			}
-			what = fmt.Sprintf("`security.provider.%[1]s` **takes over slot %[1]s** — whatever was provider %[1]s%[2]s drops off the list and its services move to the new provider. To avoid displacing it, renumber the entries below in the target's java.security first, then add this.", regs[0].slot, usual)
+			what = fmt.Sprintf("`security.provider.%[1]s` **takes over slot %[1]s** — whatever was provider %[1]s%[2]s drops off the list. Its services do not necessarily all move to the new provider: for each algorithm and service type the JVM selects among the providers that are left, and there may be none. To avoid displacing it, renumber the entries below in the target's java.security first, then add this.", regs[0].slot, usual)
 		}
 		// 2번은 JDK 기본값에서 SunRsaSign의 자리다. JAR이 없어 클래스를 못 찾으면 그 자리가 비고 RSA가 사라진다.
 		if slices.ContainsFunc(regs, func(r registration) bool { return r.slot == "2" }) && !registers(regs, "SunRsaSign", "sun.security.rsa.SunRsaSign") {

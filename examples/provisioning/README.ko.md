@@ -47,7 +47,7 @@
 
 **요점**: `providerChoice`가 **등록 클래스 이름을 정합니다.** 규제에 따라 BC로 할지 BC-FJA로 할지는 계획 단계에서 내리는 판단입니다.
 
-> JCA `PROVIDER_INJECT`는 항상 **우선순위 2**로 등록합니다. JCA는 목록에서 앞선 provider가 먼저 처리하므로, 더 뒤에 두면 JAR이 있어도 **아무것도 달라지지 않습니다.**
+> JCA `PROVIDER_INJECT`는 항상 **우선순위 2**로 등록합니다. 이 줄은 2번 자리를 대체합니다. 실제로 선택되는 provider는 알고리즘과 서비스 종류에 따라 달라집니다. Temurin 21.0.13에서 BC를 2번에 두면 ML-KEM은 BC가 맡지만, ML-DSA는 1번에 있는 JDK의 SUN이 맡습니다.
 
 ## 사용자 정의 provider
 
