@@ -6,7 +6,7 @@ package provisioning
 import (
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 
 	provisioningv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/provisioning/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/registry"
@@ -268,17 +268,13 @@ func ProviderSlotWarnings(p *provisioningv1.FinalizedPlan) []string {
 func ProviderSlotWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
 	var out []string
 	for _, a := range placedInjections(p, level) {
-		regs, _ := registrations(ActionConfig(a))
+		regs, _, _ := registrations(ActionConfig(a))
 		var what string
 		switch {
 		case len(regs) == 0:
-			continue // 등록이 없다 — ProviderClassWarnings가 알린다
+			continue // JDK가 읽을 등록이 없다 — ProviderClassWarnings가 알린다
 		case len(regs) > 1:
-			lines := make([]string, len(regs))
-			for i, r := range regs {
-				lines[i] = "`security.provider." + r.slot + "`"
-			}
-			what = strings.Join(lines, ", ") + " **take over those slots** — whatever the target has there now drops off the list unless one of these lines registers it again. Compare them with the target's java.security first."
+			what = slotLines(regs) + " **take over those slots** — whatever the target has there now drops off the list unless one of these lines registers it again. Compare them with the target's java.security first."
 		default:
 			usual := ""
 			if regs[0].slot == "2" {
@@ -297,7 +293,7 @@ func ProviderClassWarnings(p *provisioningv1.FinalizedPlan) []string {
 }
 
 // ProviderClassWarningsAt — JCA provider 주입인데 배치될 java.security 조각이 provider를 등록하지 못하는
-// 조치: 클래스 이름이 **placeholder**이거나 등록 줄이 없다.
+// 조치: 클래스 이름이 **placeholder**이거나, 등록 줄이 없거나, 빈 자리가 남아 그 뒤가 끊긴다.
 //
 // ★ 이것은 Executable(거버넌스 게이트)이 **아니다** — 계획은 유효하고 플레이북도 정상 생성된다.
 // placeholder는 의도된 정직 경로다(FQCN을 추측하지 않고 사람이 채운다 — jca.go). 다만 산출물이
@@ -307,26 +303,31 @@ func ProviderClassWarnings(p *provisioningv1.FinalizedPlan) []string {
 func ProviderClassWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
 	var out []string
 	for _, a := range placedInjections(p, level) {
-		regs, blank := registrations(ActionConfig(a))
-		var why string
-		for _, r := range regs {
+		regs, unread, blank := registrations(ActionConfig(a))
+		var whys []string
+		switch {
+		case blank != "":
+			// 빈 자리 하나가 그 뒤를 모두 끊는다. 다른 자리에 등록이 있어도 알린다.
+			why := fmt.Sprintf("`security.provider.%[1]s` in the plan's config_artifact ends up empty. The JDK stops reading its provider list at an empty slot, so **no provider from slot %[1]s on is registered**", blank)
+			if len(unread) > 0 {
+				why += ", including the ones this fragment names in " + slotLines(unread)
+			}
+			whys = append(whys, why+". Give the slot a class name, or remove the empty line.")
+		case len(regs) == 0:
+			whys = append(whys, "the plan's config_artifact has no active security.provider.<n> line, so **deploying the fragment registers no provider**. Add the line, or pass --allow-incomplete if the provider is registered elsewhere.")
+		}
+		for _, r := range slices.Concat(regs, unread) {
 			if !r.placeholder() {
 				continue
 			}
-			why = "provider_class is unset — the java.security fragment will contain a placeholder. Put the FQCN in the plan's provider_class, or replace the class name in the fragment before deploying."
+			why := "provider_class is unset — the java.security fragment will contain a placeholder. Put the FQCN in the plan's provider_class, or replace the class name in the fragment before deploying."
 			if !isGenerated(a) {
 				why = fmt.Sprintf("`security.provider.%s` in the plan's config_artifact still holds a placeholder (%s) instead of a class name. Replace it with the FQCN before deploying.", r.slot, r.class)
 			}
+			whys = append(whys, why)
 			break
 		}
-		if len(regs) == 0 {
-			why = "the plan's config_artifact has no active security.provider.<n> line, so **deploying the fragment registers no provider**. Add the line, or pass --allow-incomplete if the provider is registered elsewhere."
-			if len(blank) > 0 {
-				// 빈 자리는 「등록 없음」에 그치지 않는다. JDK는 빈 자리에서 목록 읽기를 멈춘다(21·25에서 확인).
-				why = fmt.Sprintf("`security.provider.%s` in the plan's config_artifact ends up empty, so **deploying the fragment registers no provider**, and the JDK stops reading its provider list at that slot. Give it the class name, or remove the line.", blank[0])
-			}
-		}
-		if why != "" {
+		for _, why := range whys {
 			out = append(out, fmt.Sprintf("action %s (node=%s, provider=%q): %s",
 				a.GetId(), a.GetTargetNodeId(), a.GetProviderChoice(), why))
 		}

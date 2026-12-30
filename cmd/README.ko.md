@@ -59,8 +59,9 @@ pqcota-provision [--level l1|l2|l3] [--rollback] [--dsn <postgres>] [--guide-dir
 | 그룹 줄이 목표에 맞는 PQC 그룹을 적었다 | 경고 없음 | 경고 없음 |
 | 그룹 줄이 주석이거나, 그런 그룹을 적지 않았다 | 불완전 | 불완전 |
 | 그룹 줄이 없다 | 불완전: OpenSSL 3.5 전에는 `Groups`에 적어야만 provider의 그룹을 제안하는데, 계획은 판을 말하지 않습니다 | provider 주입: 경고 없음. JDK의 TLS는 `java.security`에서 `jdk.tls.namedGroups`를 읽지 않습니다. config-only: 불완전. 조각이 하는 일이 없습니다 |
-| 살아 있는 `security.provider.<n>` 줄이 없거나(같은 자리는 마지막 값을 보며, 빈 값은 등록이 아닙니다) 클래스 이름이 자리표시자다 | 해당 없음 | 불완전(provider 주입) |
-| 살아 있는 `security.provider.<n>` 줄이 있다 | 해당 없음 | 그 자리를 알리는 안내. 종료 상태는 바뀌지 않습니다 |
+| 살아 있는 `security.provider.<n>` 줄이 없거나 클래스 이름이 자리표시자다 | 해당 없음 | 불완전(provider 주입) |
+| 빈 값으로 끝나는 자리가 있다(같은 자리는 마지막 값을 봅니다) | 해당 없음 | 불완전(provider 주입). JDK는 빈 자리에서 목록 읽기를 멈추므로 그 자리부터는 아무것도 등록되지 않습니다. 가장 낮은 번호를 적습니다 |
+| 살아 있는 `security.provider.<n>` 줄이 있다 | 해당 없음 | JDK가 읽는 자리를 알리는 안내. 종료 상태는 바뀌지 않습니다 |
 
 OpenSSL 목록에서 `-이름`은 앞에서 적은 그룹을 빼고, `DEFAULT`는 X25519MLKEM768을 적은 것으로 봅니다. 차례대로 적용하므로 `DEFAULT:-X25519MLKEM768`은 불완전입니다. 쉼표로 나눈 목록도 불완전입니다. OpenSSL이 그 줄을 통째로 무시하기 때문입니다.
 

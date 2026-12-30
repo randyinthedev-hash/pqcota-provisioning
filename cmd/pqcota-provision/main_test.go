@@ -358,6 +358,8 @@ func TestExitStatusFollowsThePlacedFragment(t *testing.T) {
 		{"DEFAULT에서 목표 그룹을 뺀 조각", plan(act("a", "OPENSSL", l2, `Groups = DEFAULT:-X25519MLKEM768\n`)), 3, "does not name", ""},
 		{"뺐다가 다시 더한 조각", plan(act("a", "OPENSSL", l2, `Groups = DEFAULT:-X25519MLKEM768:X25519MLKEM768\n`)), 0, "", "⚠ [provision] action"},
 		{"유일한 등록을 빈 값으로 덮은 조각", plan(act("a", "JCA", l2, `security.provider.3=com.acme.P\nsecurity.provider.3=\n`)), 3, "ends up empty", "takes over"},
+		{"빈 자리 앞뒤에 등록이 있는 조각", plan(act("a", "JCA", l2, `security.provider.2=com.acme.Q\nsecurity.provider.3=\nsecurity.provider.5=com.acme.P\n`)), 3, "no provider from slot 3 on", "take over"},
+		{"빈 자리를 끝에 다시 채운 조각", plan(act("a", "JCA", l2, `security.provider.2=com.acme.Q\nsecurity.provider.3=\nsecurity.provider.5=com.acme.P\nsecurity.provider.3=com.acme.R\n`)), 0, "take over", "ends up empty"},
 		{"L1만", plan(act("a", "OPENSSL", l1, `# Groups = x\n`)), 0, "", "⚠ [provision] action"},
 		{"L1과 L2가 섞임", plan(act("a", "OPENSSL", l1, `# Groups = x\n`), act("b", "OPENSSL", l2, `Groups = X25519MLKEM768\n`)), 0, "", "different config fragments"},
 	} {

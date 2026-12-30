@@ -59,8 +59,9 @@ The playbook goes to stdout. Take it with `> provision.yml`.
 | The group line names a PQC group for the target | no warning | no warning |
 | The group line is commented out, or names no such group | incomplete | incomplete |
 | There is no group line | incomplete: before OpenSSL 3.5 a provider's group is offered only when `Groups` names it, and the plan does not say the version | provider injection: no warning, because the JDK's TLS does not read `jdk.tls.namedGroups` from `java.security`. Config-only: incomplete, because the fragment then does nothing |
-| No active `security.provider.<n>` line (the last value of a slot counts, and an empty one is no registration), or a placeholder class | not applicable | incomplete (provider injection) |
-| An active `security.provider.<n>` line | not applicable | a notice naming that slot; it does not change the exit status |
+| No active `security.provider.<n>` line, or a placeholder class | not applicable | incomplete (provider injection) |
+| A slot that ends up empty (the last value of a slot counts) | not applicable | incomplete (provider injection): the JDK stops reading its provider list at an empty slot, so nothing from that slot on is registered. The lowest such slot is named |
+| An active `security.provider.<n>` line | not applicable | a notice naming the slots the JDK reads; it does not change the exit status |
 
 In an OpenSSL list, `-name` removes a group named before it and `DEFAULT` counts as naming X25519MLKEM768, applied in order, so `DEFAULT:-X25519MLKEM768` is incomplete. A list written with commas is incomplete too, because OpenSSL ignores the whole line.
 

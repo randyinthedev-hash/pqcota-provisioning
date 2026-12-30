@@ -6,6 +6,7 @@ package provisioning
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
@@ -208,9 +209,12 @@ type registration struct{ slot, class string }
 // placeholder — 클래스 이름이 아직 채워지지 않았다. `<`는 자바 클래스 이름에 올 수 없다.
 func (r registration) placeholder() bool { return strings.HasPrefix(r.class, "<") }
 
-// registrations — 조각이 등록하는 provider. 같은 자리를 여러 번 적으면 **마지막 값**이 쓰이고, 그 값이
-// 비었으면 등록이 아니다(앞에서 적은 클래스가 살아남지 않는다). blank는 그렇게 빈 채로 끝난 자리다.
-func registrations(cfg string) (regs []registration, blank []string) {
+// registrations — 조각이 등록하는 provider와, 빈 채로 끝난 자리 가운데 번호가 가장 낮은 것(없으면 "").
+// 같은 자리를 여러 번 적으면 **마지막 값**이 쓰인다. 앞에서 적은 클래스도, 앞에서 비운 것도 남지 않는다.
+//
+// JDK는 1번부터 차례로 읽다가 빈 값을 만나면 **거기서 멈춘다**(sun.security.jca.ProviderList). 그래서 regs에는
+// blank보다 앞의 자리만 둔다. 뒤의 줄은 클래스가 적혀 있어도 등록되지 않으며, unread로 따로 돌려준다.
+func registrations(cfg string) (regs, unread []registration, blank string) {
 	var all []registration
 	at := map[string]int{}
 	for _, s := range settings(cfg, true) {
@@ -226,11 +230,34 @@ func registrations(cfg string) (regs []registration, blank []string) {
 		all = append(all, registration{m[1], s.value})
 	}
 	for _, r := range all {
-		if r.class == "" {
-			blank = append(blank, r.slot)
-			continue
+		if r.class == "" && (blank == "" || slotBefore(r.slot, blank)) {
+			blank = r.slot
 		}
-		regs = append(regs, r)
 	}
-	return regs, blank
+	for _, r := range all {
+		switch {
+		case r.class == "":
+		case blank != "" && !slotBefore(r.slot, blank):
+			unread = append(unread, r)
+		default:
+			regs = append(regs, r)
+		}
+	}
+	return regs, unread, blank
+}
+
+// slotBefore — 자리 번호를 수로 비교한다. 글자로 비교하면 10이 9보다 앞선다.
+func slotBefore(a, b string) bool {
+	x, _ := strconv.Atoi(a)
+	y, _ := strconv.Atoi(b)
+	return x < y
+}
+
+// slotLines — 경고에 적을 줄 이름들.
+func slotLines(regs []registration) string {
+	lines := make([]string, len(regs))
+	for i, r := range regs {
+		lines[i] = "`security.provider." + r.slot + "`"
+	}
+	return strings.Join(lines, ", ")
 }

@@ -135,9 +135,15 @@ func TestProviderWarningsReadThePlacedFragment(t *testing.T) {
 		{"여러 자리", "BC", "", "security.provider.2=com.acme.P\nsecurity.provider.3=SunRsaSign\n", "`security.provider.2`, `security.provider.3` **take over", ""},
 		{"주석은 등록이 아니다", "BC", "", "#security.provider.2=com.acme.P\n", "", "registers no provider"},
 		{"등록 줄이 없다", "BC", "", "jdk.tls.namedGroups=X25519MLKEM768\n", "", "registers no provider"},
-		{"같은 자리를 빈 값으로 덮음", "BC", "", "security.provider.3=com.acme.P\nsecurity.provider.3=\n", "", "ends up empty"},
+		{"같은 자리를 빈 값으로 덮음", "BC", "", "security.provider.3=com.acme.P\nsecurity.provider.3=\n", "", "`security.provider.3` in the plan's config_artifact ends up empty"},
 		{"빈 값을 클래스로 덮음", "BC", "", "security.provider.3=\nsecurity.provider.3=com.acme.P\n", "takes over slot 3", ""},
-		{"둘 중 하나만 빈 값으로 덮음", "BC", "", "security.provider.3=com.acme.P\nsecurity.provider.2=com.acme.Q\nsecurity.provider.3=\n", "takes over slot 2", ""},
+		{"빈 자리 앞에 등록", "BC", "", "security.provider.3=com.acme.P\nsecurity.provider.2=com.acme.Q\nsecurity.provider.3=\n", "takes over slot 2", "slot 3 on is registered**. Give"},
+		{"빈 자리 뒤에 등록", "BC", "", "security.provider.3=\nsecurity.provider.5=com.acme.P\n", "", "slot 3 on is registered**, including the ones this fragment names in `security.provider.5`"},
+		{"빈 자리 앞뒤에 등록", "BC", "", "security.provider.5=com.acme.P\nsecurity.provider.3=\nsecurity.provider.2=com.acme.Q\n", "takes over slot 2", "names in `security.provider.5`"},
+		{"빈 자리 둘은 번호로 비교한다", "BC", "", "security.provider.10=\nsecurity.provider.9=\nsecurity.provider.8=com.acme.P\n", "takes over slot 8", "no provider from slot 9 on"},
+		{"빈 자리 둘, 낮은 번호가 먼저 적힘", "BC", "", "security.provider.9=\nsecurity.provider.10=\n", "", "no provider from slot 9 on"},
+		{"앞뒤에 등록, 빈 자리를 끝에 다시 채움", "BC", "", "security.provider.2=com.acme.Q\nsecurity.provider.3=\nsecurity.provider.5=com.acme.P\nsecurity.provider.3=com.acme.R\n", "`security.provider.2`, `security.provider.3`, `security.provider.5` **take over", ""},
+		{"앞뒤에 등록, 채운 자리를 끝에 비움", "BC", "", "security.provider.2=com.acme.Q\nsecurity.provider.3=com.acme.R\nsecurity.provider.5=com.acme.P\nsecurity.provider.3=\n", "takes over slot 2", "no provider from slot 3 on"},
 		{"placeholder를 클래스로 덮음", "BC", "", "security.provider.3=<acme>\nsecurity.provider.3=com.acme.P\n", "takes over slot 3", ""},
 		{"모르는 이름이지만 조각에 클래스가 있다", "acme", "", "security.provider.4=com.acme.P\n", "takes over slot 4", ""},
 		{"아는 이름이지만 조각은 placeholder", "BC", "", "security.provider.4=<acme: check>\n", "takes over slot 4", "still holds a placeholder"},
@@ -169,6 +175,17 @@ func TestProviderWarningsReadThePlacedFragment(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 빈 자리와 placeholder가 함께 있으면 둘 다 알린다. 하나를 고친 뒤에야 다른 하나를 알게 해서는 안 된다.
+func TestBlankSlotDoesNotHideAPlaceholder(t *testing.T) {
+	for _, slot := range []string{"2", "5"} { // 빈 자리의 앞과 뒤
+		a := fragAction("a1", fJCA, fInject, mlkem, "security.provider.3=\nsecurity.provider."+slot+"=<acme: check>\n")
+		w := strings.Join(provisioning.ProviderClassWarningsAt(planOf(a), fL2), "\n")
+		if strings.Count(w, "action a1") != 2 || !strings.Contains(w, "ends up empty") || !strings.Contains(w, "still holds a placeholder") {
+			t.Errorf("%s번이 placeholder: 경고 둘이어야 한다:\n%s", slot, w)
+		}
 	}
 }
 
