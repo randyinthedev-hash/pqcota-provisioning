@@ -40,7 +40,7 @@ These are the typical pairings, not a rule the tool applies: the generator follo
 
 | Case | Observed situation | `kind` · `providerChoice` | What is generated |
 |---|---|---|---|
-| [`jca-native-config-only`](plans/jca-native-config-only.json) | JDK native PQC | `CONFIG_ONLY` | one line, `jdk.tls.namedGroups=…`. No provider registered |
+| [`jca-native-config-only`](plans/jca-native-config-only.json) | JDK native PQC | `CONFIG_ONLY` | a fragment of comments only, and **exit status 3**: `java.security` cannot turn on a TLS group |
 | [`jca-provider-inject-bc`](plans/jca-provider-inject-bc.json) | a provider chain without PQC | `PROVIDER_INJECT` · `BC` | the JAR placed + `security.provider.2=org.bouncycastle.jce.provider.BouncyCastleProvider` |
 | [`jca-fips-bcfips`](plans/jca-fips-bcfips.json) | **a regulated asset** | `PROVIDER_INJECT` · `BCFIPS` | the same flow, but **a different registration class** (`BouncyCastleFipsProvider`): FIPS routing |
 | [`jca-eol-jdk-upgrade`](plans/jca-eol-jdk-upgrade.json) | an EOL JDK | `JDK_UPGRADE` | **nothing is placed**. A manual-step comment |

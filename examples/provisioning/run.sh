@@ -20,7 +20,7 @@ CASES='00-basic-two-actions|two nodes in one plan (OpenSSL + JCA) — split into
 openssl-3.5-config-only|OpenSSL 3.5+ native: config only, no provider module
 openssl-3.0-provider-inject|OpenSSL 3.0-3.4: keep the version, inject a provider module
 openssl-1.1.1-fork-replace|OpenSSL 1.1.1: no provider API → nothing is generated, recorded as a manual step
-jca-native-config-only|JDK-native PQC: namedGroups only, no provider registered
+jca-native-config-only|JDK-native PQC: java.security cannot turn on a TLS group, so the fragment is comments only (exit 3)
 jca-provider-inject-bc|JCA: BouncyCastle injection — the class name is resolved automatically
 jca-fips-bcfips|regulated asset: routed to BC-FJA (FIPS) — a different registration class
 jca-eol-jdk-upgrade|end-of-life JDK: impossible through config → recorded as a manual step

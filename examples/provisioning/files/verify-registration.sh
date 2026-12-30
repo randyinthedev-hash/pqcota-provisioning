@@ -76,8 +76,6 @@ public class Show {
           if (s.getAlgorithm().equalsIgnoreCase(alg)) { where = p.getName() + " (" + s.getType() + ")"; break; }
       System.out.printf("  %-12s %s%n", alg, where == null ? "none" : "→ " + where);
     }
-    System.out.println("── TLS negotiation groups ──");
-    System.out.println("  jdk.tls.namedGroups = " + Security.getProperty("jdk.tls.namedGroups"));
   }
 }
 EOF

@@ -40,9 +40,16 @@ func isJCA(a *provisioningv1.RemediationAction) bool {
 	return a.GetCryptoRuntime() == commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA
 }
 
-// isGenerated — 배치될 조각이 도구가 만든 것과 같은가(비었거나, FillPlan이 채운 그대로거나).
+// isInject — provider 주입 조치인가.
+func isInject(a *provisioningv1.RemediationAction) bool {
+	return a.GetKind() == provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT
+}
+
+// isGenerated — 배치될 조각이 도구가 만든 것과 같은가(비었거나, FillPlan이 채운 그대로거나). JCA 주입은
+// v0.30.0에서 조각이 바뀌었으므로 그 전 판이 채운 것도 알아본다.
 func isGenerated(a *provisioningv1.RemediationAction) bool {
-	return ActionConfig(a) == Render(a)
+	cfg := ActionConfig(a)
+	return cfg == Render(a) || isJCA(a) && isInject(a) && cfg == jcaInjectBeforeV030(a)
 }
 
 // setting — 조각의 살아 있는(주석이 아닌) 설정 한 줄. section은 openssl.cnf에만 있다.
@@ -100,12 +107,9 @@ func splitSetting(line string, jca bool) (key, value string, ok bool) {
 	return strings.TrimSpace(line[:i]), value, true
 }
 
-// isGroupsKey — TLS 그룹을 정하는 키인가. OpenSSL은 Groups와 옛 이름 Curves를 대소문자 구분 없이 받고,
+// isGroupsKey — openssl.cnf에서 TLS 그룹을 정하는 키인가. Groups와 옛 이름 Curves를 대소문자 구분 없이 받고,
 // 앞에 `이름.`을 붙일 수 있다.
-func isGroupsKey(key string, jca bool) bool {
-	if jca {
-		return key == "jdk.tls.namedGroups"
-	}
+func isGroupsKey(key string) bool {
 	if _, after, ok := strings.Cut(key, "."); ok {
 		key = after
 	}
@@ -121,14 +125,15 @@ const (
 	groupsPQC                          // 목표에 맞는 PQC 그룹을 켠다
 )
 
-// readGroups — 조각의 그룹 줄이 목표 알고리즘에 맞는 PQC 그룹을 켜는가. value는 살아 있는 줄의 값이다.
+// readGroups — openssl.cnf 조각의 그룹 줄이 목표 알고리즘에 맞는 PQC 그룹을 켜는가. value는 살아 있는 줄의 값이다.
 // 목표가 KEM이면 같은 계열이어야 하고, 목표가 비었거나 모르는 이름이면 PQC KEM 그룹이기만 하면 된다.
-func readGroups(cfg string, jca bool, target string) (st groupsState, value string) {
+// JCA에는 쓰지 않는다. java.security의 그룹 줄은 읽히지 않으므로 어떻게 적혔는지가 뜻이 없다.
+func readGroups(cfg, target string) (st groupsState, value string) {
 	want, known := registry.MatchPQC(target)
 	last := map[string]string{} // 한 섹션에 같은 키가 여럿이면 마지막 값이 쓰인다
 	var order []string
-	for _, s := range settings(cfg, jca) {
-		if !isGroupsKey(s.key, jca) {
+	for _, s := range settings(cfg, false) {
+		if !isGroupsKey(s.key) {
 			continue
 		}
 		if _, ok := last[s.section]; !ok {
@@ -138,7 +143,7 @@ func readGroups(cfg string, jca bool, target string) (st groupsState, value stri
 	}
 	for _, sec := range order {
 		st, value = groupsOther, last[sec]
-		for _, g := range offeredGroups(value, jca) {
+		for _, g := range offeredGroups(value) {
 			if alg, ok := registry.MatchPQC(g); ok && alg.Kind == registry.KindKEM && (!known || alg.Family == want.Family) {
 				return groupsPQC, value
 			}
@@ -149,11 +154,11 @@ func readGroups(cfg string, jca bool, target string) (st groupsState, value stri
 	}
 	for _, raw := range strings.Split(cfg, "\n") {
 		line := strings.TrimSpace(raw)
-		if !isComment(line, jca) {
+		if !isComment(line, false) {
 			continue
 		}
 		body := strings.TrimLeft(line, "#! \t")
-		if i := strings.IndexAny(body, "=:"); i > 0 && isGroupsKey(strings.TrimSpace(body[:i]), jca) {
+		if i := strings.IndexAny(body, "=:"); i > 0 && isGroupsKey(strings.TrimSpace(body[:i])) {
 			return groupsCommented, ""
 		}
 	}
@@ -169,13 +174,8 @@ var groupName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 //   - `-이름`은 그때까지의 목록에서 뺀다. 뒤에 다시 적으면 다시 들어간다. `?`·`*`가 함께 붙어도 뺀다.
 //   - `DEFAULT`는 기본 목록을 그 자리에 더한다. 그 안의 PQC 그룹은 X25519MLKEM768 하나다.
 //   - 쉼표처럼 이름에 올 수 없는 글자가 있으면 줄 전체가 무시된다.
-//
-// JCA의 목록은 쉼표로만 나누고 접두 표기가 없다.
-func offeredGroups(value string, jca bool) []string {
+func offeredGroups(value string) []string {
 	value = strings.ReplaceAll(value, `"`, "")
-	if jca {
-		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
-	}
 	var out []string
 	remove := func(name string) {
 		out = slices.DeleteFunc(out, func(g string) bool { return strings.EqualFold(g, name) })
@@ -208,6 +208,17 @@ type registration struct{ slot, class string }
 
 // placeholder — 클래스 이름이 아직 채워지지 않았다. `<`는 자바 클래스 이름에 올 수 없다.
 func (r registration) placeholder() bool { return strings.HasPrefix(r.class, "<") }
+
+// is — 이 줄이 그 클래스를 등록하는가. 클래스 뒤에는 인자가 올 수 있다(`…BouncyCastleJsseProvider fips:BC`).
+func (r registration) is(classes ...string) bool {
+	f := strings.Fields(r.class)
+	return len(f) > 0 && slices.Contains(classes, f[0])
+}
+
+// registers — 등록 가운데 그 클래스가 하나라도 있는가.
+func registers(regs []registration, classes ...string) bool {
+	return slices.ContainsFunc(regs, func(r registration) bool { return r.is(classes...) })
+}
 
 // registrations — 조각이 등록하는 provider와, 빈 채로 끝난 자리 가운데 번호가 가장 낮은 것(없으면 "").
 // 같은 자리를 여러 번 적으면 **마지막 값**이 쓰인다. 앞에서 적은 클래스도, 앞에서 비운 것도 남지 않는다.

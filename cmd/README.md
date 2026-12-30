@@ -49,19 +49,27 @@ The playbook goes to stdout. Take it with `> provision.yml`.
 | `0` | the output came out and there are no blanks. With `--dsn`, it looks up each action's snapshot reference in the history and leaves it on the record (`pqcota-records` shows it as a `snapshot:` line) |
 | `1` | **refused**: this plan is not grounds for execution (not finalized, no approval, no action, approval cannot be verified, approval verification failed), or an action based only on source evidence has a reference that does not resolve (see below). Not a single line of playbook comes out, and no record is written |
 | `1` | also exit 1: the database connection, lookup or record write failed after the playbook was printed, so the playbook is already out |
-| `3` | **incomplete**: the output came out but has blanks. The config fragment that is placed does not turn on a group for the target or registers no provider (see below), an activation hook or the traceability evidence is empty, or **the shape of a snapshot reference is wrong** (caught even without `--dsn`), or **it was looked up with `--dsn` and is not in the history, or the snapshot found does not contain that finding**, or a `pqcota-snapshot-content/v1` content reference matches snapshots with different content (see below), or a source evidence reference on an action that also has runtime evidence did not resolve. Which one it is, is written by name on stderr |
+| `3` | **incomplete**: the output came out but has blanks. The config fragment that is placed does not turn on a group for the target, or specifies no provider registration, or belongs to a JCA config-only action (see below), an activation hook or the traceability evidence is empty, or **the shape of a snapshot reference is wrong** (caught even without `--dsn`), or **it was looked up with `--dsn` and is not in the history, or the snapshot found does not contain that finding**, or a `pqcota-snapshot-content/v1` content reference matches snapshots with different content (see below), or a source evidence reference on an action that also has runtime evidence did not resolve. Which one it is, is written by name on stderr |
 | `2` | the usage is wrong |
 
 **The warnings about the config fragment read the fragment that is placed** (from v0.29.1). When an action carries its own `config_artifact`, that text is judged, not the one the tool would have generated. An action at L1 places no fragment, so it gets none of these warnings.
 
 | In the plan's own fragment | OpenSSL | JCA (`java.security`) |
 |---|---|---|
-| The group line names a PQC group for the target | no warning | no warning |
-| The group line is commented out, or names no such group | incomplete | incomplete |
-| There is no group line | incomplete: before OpenSSL 3.5 a provider's group is offered only when `Groups` names it, and the plan does not say the version | provider injection: no warning, because the JDK's TLS does not read `jdk.tls.namedGroups` from `java.security`. Config-only: incomplete, because the fragment then does nothing |
+| The group line names a PQC group for the target | no warning | the line is not judged (see below) |
+| The group line is commented out, or names no such group | incomplete | the line is not judged |
+| There is no group line | incomplete: before OpenSSL 3.5 a provider's group is offered only when `Groups` names it, and the plan does not say the version | the line is not judged |
+| The action is config-only | judged by the rows above | incomplete, whatever the fragment says: it cannot turn on a hybrid group |
 | No active `security.provider.<n>` line, or a placeholder class | not applicable | incomplete (provider injection) |
 | A slot that ends up empty (the last value of a slot counts) | not applicable | incomplete (provider injection): the JDK stops reading its provider list at an empty slot, so nothing from that slot on is registered. The lowest such slot is named |
 | An active `security.provider.<n>` line | not applicable | a notice naming the slots the JDK reads; it does not change the exit status |
+
+**JCA groups are not set in `java.security`** (judged this way from v0.30.0). The JDK's own TLS and Bouncy Castle's (BCJSSE) take `jdk.tls.namedGroups` from a system property only, so the fragments the tool generates no longer contain that line, and a line in the plan's own fragment changes no verdict.
+
+- **Config-only exits 3.** The fragment the tool generates holds comments only. If the node's TLS already offers a hybrid group by default, drop the action; otherwise plan a JDK upgrade or a proxy. Do not add the property as a JVM option to get the group: a JDK that does not have it then offers fewer groups, or fails to start TLS. Whether you may change JVM options does not affect the exit status, and the tool writes no option file.
+- **For a provider injection, exit 0 means that the registration requirements visible in the plan are met**: there is a registration line, with a class name and no empty slot, and the target is not unclear. It does not mean that the provider is registered on the node, or that TLS changes. A notice on stderr says so. The groups that the JDK's own TLS offers stay as they are; only a TLS provider that takes its place, such as BCJSSE, brings its own. Offering a hybrid group is also not the same as negotiating one: check the connections.
+- **BCJSSE needs the Bouncy Castle provider (BC).** When the fragment specifies BCJSSE but not BC, a notice asks you to check whether the target JVM already registers BC. The tool cannot know that, so the exit status stays as it is. In our measurements (Bouncy Castle 1.85, Temurin 8 to 25), BCJSSE without BC left the default TLS on the JDK's own (SunJSSE), and the application saw no error.
+- **Slot 2 without the JAR.** If the JVM cannot find the class registered in slot 2, nothing fills that slot. With the default provider list of the Temurin builds we measured from 17 on (17.0.19, 21.0.13, 24.0.2, 25.0.5), no provider was left to generate RSA keys. Put the JAR on the class path before the fragment takes effect.
 
 In an OpenSSL list, `-name` removes a group named before it and `DEFAULT` counts as naming X25519MLKEM768, applied in order, so `DEFAULT:-X25519MLKEM768` is incomplete. A list written with commas is incomplete too, because OpenSSL ignores the whole line.
 

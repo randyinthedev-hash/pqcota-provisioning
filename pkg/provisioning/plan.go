@@ -190,22 +190,27 @@ func TargetAlgorithmWarnings(p *provisioningv1.FinalizedPlan) []string {
 // 그룹 줄이 **없을 때**는 그 줄이 필요한지로 가른다(실측):
 //   - OpenSSL: 3.0.13은 oqsprovider를 켜도 Groups가 없으면 하이브리드를 제안하지 않는다. 3.5.9는 기본으로
 //     제안한다. 계획은 노드의 판을 말하지 않으므로 어느 쪽인지 알 수 없다 → 알린다.
-//   - JCA provider 주입: JDK의 TLS는 jdk.tls.namedGroups를 시스템 속성에서만 읽는다(21·25). java.security에
-//     그 줄이 없는 것은 빠진 것이 아니다 → 알리지 않는다. 조각이 할 일은 provider 등록이다.
-//   - JCA config-only: 등록도 그룹도 없으면 조각이 하는 일이 없다 → 알린다.
+//
+// JCA는 그룹 줄로 판정하지 않는다(jcaGap).
 func TargetAlgorithmWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
 	var out []string
 	for _, a := range placedConfigs(p.GetActions(), level) {
-		if why := groupsGap(a); why != "" {
+		why := ""
+		if isJCA(a) {
+			why = jcaGap(a, level)
+		} else {
+			why = groupsGap(a)
+		}
+		if why != "" {
 			out = append(out, fmt.Sprintf("action %s (node=%s): %s", a.GetId(), a.GetTargetNodeId(), why))
 		}
 	}
 	return out
 }
 
-// groupsGap — 이 조치의 조각이 목표 그룹을 켜지 못하는 이유. 켜거나, 켤 필요가 없으면 "".
+// groupsGap — 이 OpenSSL 조치의 조각이 목표 그룹을 켜지 못하는 이유. 켜거나, 켤 필요가 없으면 "".
 func groupsGap(a *provisioningv1.RemediationAction) string {
-	target, jca := a.GetTargetAlgorithm(), isJCA(a)
+	target := a.GetTargetAlgorithm()
 	alg, ok := registry.MatchPQC(target)
 	signature := ok && alg.Kind == registry.KindSignature
 
@@ -228,33 +233,46 @@ func groupsGap(a *provisioningv1.RemediationAction) string {
 	if signature {
 		return fmt.Sprintf("target_algorithm %q is a signature algorithm, which is not negotiated as a TLS group — no Groups line in the plan's config_artifact can deliver it. The signature change belongs to the certificate and its issuance, not here.", target)
 	}
-	key := "Groups"
-	if jca {
-		key = "jdk.tls.namedGroups"
-	}
 	wanted := "a PQC group"
 	if ok {
 		wanted = "a group for the target (" + alg.Family + ")"
 	}
-	switch st, value := readGroups(ActionConfig(a), jca, target); st {
+	switch st, value := readGroups(ActionConfig(a), target); st {
 	case groupsPQC:
 		return ""
 	case groupsCommented:
-		why := fmt.Sprintf("the %s line in the plan's config_artifact is commented out, so **deploying the fragment does not enable %s**.", key, wanted)
-		if !jca { // JCA에서는 풀라고 하지 않는다 — java.security의 이 줄은 풀어도 JDK의 TLS가 읽지 않는다
-			why += " Uncomment it with the group filled in."
+		return fmt.Sprintf("the Groups line in the plan's config_artifact is commented out, so **deploying the fragment does not enable %s**. Uncomment it with the group filled in.", wanted)
+	case groupsOther:
+		return fmt.Sprintf("the Groups line in the plan's config_artifact (%q) does not name %s, so **deploying the fragment does not enable one**.", value, wanted)
+	}
+	return "the plan's config_artifact has no Groups line. OpenSSL 3.5 and later offer X25519MLKEM768 by default, but earlier versions offer no provider group unless Groups names it, and the plan does not say which version the node runs. Add the Groups line, or pass --allow-incomplete if the group is set elsewhere."
+}
+
+// jcaGap — 이 JCA 조치가 목표를 이루지 못하는 이유. 없으면 "".
+//
+// java.security의 jdk.tls.namedGroups는 JDK의 TLS도 BCJSSE도 읽지 않는다(실측: Temurin 8~25, BouncyCastle 1.85).
+// 그래서 그 줄이 있는지, 주석인지, 무엇을 적었는지로 판정하지 않는다.
+//   - config-only: 그룹을 켤 수단이 조각에 없다 → 언제나 알린다.
+//   - provider 주입: 조각이 할 일은 provider 등록이고 그 요건은 ProviderClassWarnings가 본다. 여기서는 목표만 본다.
+func jcaGap(a *provisioningv1.RemediationAction, level provisioningv1.DeployAutomationLevel) string {
+	target := a.GetTargetAlgorithm()
+	if alg, ok := registry.MatchPQC(target); ok && alg.Kind == registry.KindSignature {
+		return fmt.Sprintf("target_algorithm %q is a signature algorithm, which is not negotiated as a TLS group — this config fragment cannot deliver it. The signature change belongs to the certificate and its issuance, not here.", target)
+	}
+	if !isInject(a) {
+		why := "a JCA config-only action **does not enable a hybrid group**: the JDK's own TLS and Bouncy Castle's (BCJSSE) take jdk.tls.namedGroups from a system property, not from java.security. If the node's TLS already offers a hybrid group by default, drop this action; otherwise plan a JDK upgrade or a proxy. Do not add the property as a JVM option to get the group: a JDK that does not have it then offers fewer groups, or fails to start TLS."
+		if h := a.GetActivation(); activatesAt(LevelFor(a, level)) && h.GetPre()+h.GetActivate()+h.GetRestart() != "" {
+			why += " At L3 the plan's hooks still run, for a fragment that turns no hybrid group on."
 		}
 		return why
-	case groupsOther:
-		return fmt.Sprintf("the %s line in the plan's config_artifact (%q) does not name %s, so **deploying the fragment does not enable one**.", key, value, wanted)
 	}
-	switch {
-	case !jca:
-		return "the plan's config_artifact has no Groups line. OpenSSL 3.5 and later offer X25519MLKEM768 by default, but earlier versions offer no provider group unless Groups names it, and the plan does not say which version the node runs. Add the Groups line, or pass --allow-incomplete if the group is set elsewhere."
-	case a.GetKind() == provisioningv1.RemediationKind_REMEDIATION_KIND_CONFIG_ONLY:
-		return "the plan's config_artifact sets no jdk.tls.namedGroups, and a config-only action registers no provider, so **deploying the fragment enables nothing**."
+	if !isGenerated(a) || hybridGroup(target) != "" {
+		return ""
 	}
-	return ""
+	if target == "" {
+		return "target_algorithm is unset, so the plan does not say what this provider is for. Name the target."
+	}
+	return fmt.Sprintf("target_algorithm %q does not resolve to a KEM the tool knows a hybrid group for, so the plan does not say clearly what this provider is for. Check the name, or pass --allow-incomplete if it is meant.", target)
 }
 
 // ProviderSlotWarnings — ProviderSlotWarningsAt을 기본 수준 L2로 부른다.
@@ -282,7 +300,46 @@ func ProviderSlotWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv
 			}
 			what = fmt.Sprintf("`security.provider.%[1]s` **takes over slot %[1]s** — whatever was provider %[1]s%[2]s drops off the list and its services move to the new provider. To avoid displacing it, renumber the entries below in the target's java.security first, then add this.", regs[0].slot, usual)
 		}
+		// 2번은 JDK 기본값에서 SunRsaSign의 자리다. JAR이 없어 클래스를 못 찾으면 그 자리가 비고 RSA가 사라진다.
+		if slices.ContainsFunc(regs, func(r registration) bool { return r.slot == "2" }) && !registers(regs, "SunRsaSign", "sun.security.rsa.SunRsaSign") {
+			what += " If the JVM cannot find the class for slot 2 (its JAR is not on the class path), nothing fills the slot: with the default provider list of the Temurin builds we measured from 17 on (17.0.19, 21.0.13, 24.0.2, 25.0.5), no provider was left to generate RSA keys."
+		}
 		out = append(out, fmt.Sprintf("action %s (node=%s): %s", a.GetId(), a.GetTargetNodeId(), what))
+	}
+	return out
+}
+
+const (
+	bcClass     = "org.bouncycastle.jce.provider.BouncyCastleProvider"
+	bcFipsClass = "org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider"
+	bcJsseClass = "org.bouncycastle.jsse.provider.BouncyCastleJsseProvider"
+)
+
+// ProviderTLSNotices — ProviderTLSNoticesAt을 기본 수준 L2로 부른다.
+func ProviderTLSNotices(p *provisioningv1.FinalizedPlan) []string {
+	return ProviderTLSNoticesAt(p, defaultLevel)
+}
+
+// ProviderTLSNoticesAt — provider 주입이 TLS에 대해 **말해 주지 않는 것**. 빈칸이 아니라 안내라서 불완전으로
+// 세지 않는다. 조각은 등록을 지정할 뿐이고, 노드에 실제로 등록되는지, 무엇이 협상되는지는 여기서 알 수 없다.
+//
+// BCJSSE만 지정하고 BC가 없으면 따로 알린다. 실측에서 BCJSSE는 BC 없이 기본 SSLContext를 만들지 못했고, JDK가
+// 오류 없이 SunJSSE로 넘어갔다. 대상 JVM에 BC가 이미 있으면 문제가 없는데 그것은 모르므로 확인하라고만 한다.
+// BC가 BCJSSE보다 뒤에 있어도 됐으므로 순서는 보지 않는다. BouncyCastlePQCProvider는 BC를 대신하지 못했다.
+func ProviderTLSNoticesAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
+	var out []string
+	for _, a := range placedInjections(p, level) {
+		regs, _, _ := registrations(ActionConfig(a))
+		if !slices.ContainsFunc(regs, func(r registration) bool { return !r.placeholder() }) {
+			continue // 지정한 등록이 없다 — ProviderClassWarnings가 알린다
+		}
+		say := func(what string) {
+			out = append(out, fmt.Sprintf("action %s (node=%s): %s", a.GetId(), a.GetTargetNodeId(), what))
+		}
+		say("the fragment specifies a provider registration. It **does not change the groups the JDK's own TLS (SunJSSE) offers**; only a TLS provider that takes its place, such as BCJSSE, brings its own. Offering a hybrid group is not yet negotiating one: check the connections themselves.")
+		if registers(regs, bcJsseClass) && !registers(regs, bcClass, bcFipsClass) {
+			say("the fragment specifies BCJSSE but not the Bouncy Castle provider (BC). **Check whether the target JVM already registers BC.** In our measurements (Bouncy Castle 1.85, Temurin 8 to 25), BCJSSE without BC left the default TLS on the JDK's own (SunJSSE), and the application saw no error.")
+		}
 	}
 	return out
 }
@@ -339,7 +396,7 @@ func ProviderClassWarningsAt(p *provisioningv1.FinalizedPlan, level provisioning
 func placedInjections(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []*provisioningv1.RemediationAction {
 	var out []*provisioningv1.RemediationAction
 	for _, a := range placedConfigs(p.GetActions(), level) {
-		if isJCA(a) && a.GetKind() == provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT {
+		if isJCA(a) && isInject(a) {
 			out = append(out, a)
 		}
 	}

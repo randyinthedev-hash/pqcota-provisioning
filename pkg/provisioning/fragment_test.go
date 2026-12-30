@@ -85,20 +85,29 @@ func TestGroupsAreJudgedByThePlacedFragment(t *testing.T) {
 		{"OpenSSL 같은 섹션은 마지막 값", fOSSL, fConfig, mlkem, "Groups = X25519MLKEM768\nGroups = x25519\n", "does not name"},
 		{"서명 목표는 그룹이 있어도 그룹으로 이뤄지지 않는다", fOSSL, fConfig, "ML-DSA", "Groups = X25519MLKEM768\n", "signature algorithm"},
 
-		{"JCA 켬", fJCA, fConfig, "", "jdk.tls.namedGroups=X25519MLKEM768,x25519\n", ""},
-		{"JCA 콜론 구분자", fJCA, fConfig, mlkem, "jdk.tls.namedGroups : X25519MLKEM768\n", ""},
-		{"JCA 주석", fJCA, fInject, mlkem, reg + "! jdk.tls.namedGroups=X25519MLKEM768\n", "commented out"},
-		{"JCA 고전 그룹만", fJCA, fConfig, mlkem, "jdk.tls.namedGroups=x25519\n", "does not name"},
-		// java.security의 이 줄은 JDK의 TLS가 읽지 않으므로 provider 주입에서는 필수가 아니다.
+		// java.security의 그룹 줄은 JDK의 TLS도 BCJSSE도 읽지 않는다. config-only는 줄이 어떻든 불완전이고,
+		// provider 주입은 줄이 어떻든 그것 때문에 불완전이 되지 않는다.
+		{"JCA config-only, 목표 그룹", fJCA, fConfig, mlkem, "jdk.tls.namedGroups=X25519MLKEM768,x25519\n", "does not enable a hybrid group"},
+		{"JCA config-only, 목표 그룹, 목표 없음", fJCA, fConfig, "", "jdk.tls.namedGroups=X25519MLKEM768,x25519\n", "does not enable a hybrid group"},
+		{"JCA config-only, 고전 그룹만", fJCA, fConfig, mlkem, "jdk.tls.namedGroups=x25519\n", "does not enable a hybrid group"},
+		{"JCA config-only, 서명 목표", fJCA, fConfig, "ML-DSA", "keystore.type=pkcs12\n", "signature algorithm"},
+		{"JCA 주입, 목표 그룹", fJCA, fInject, mlkem, reg + "jdk.tls.namedGroups=X25519MLKEM768\n", ""},
+		{"JCA 주입, 주석", fJCA, fInject, mlkem, reg + "! jdk.tls.namedGroups=X25519MLKEM768\n", ""},
+		{"JCA 주입, 주석, 목표 없음", fJCA, fInject, "", reg + "# jdk.tls.namedGroups=X25519MLKEM768\n", ""},
+		{"JCA 주입, 고전 그룹만", fJCA, fInject, mlkem, reg + "jdk.tls.namedGroups=x25519\n", ""},
+		{"JCA 주입, 서명 목표", fJCA, fInject, "ML-DSA", reg, "signature algorithm"},
 		{"JCA 주입에 없음, 목표 없음", fJCA, fInject, "", reg, ""},
 		{"JCA 주입에 없음, 목표 있음", fJCA, fInject, mlkem, reg, ""},
-		{"JCA config-only에 없음", fJCA, fConfig, mlkem, "keystore.type=pkcs12\n", "enables nothing"},
+		{"JCA config-only에 없음", fJCA, fConfig, mlkem, "keystore.type=pkcs12\n", "does not enable a hybrid group"},
 
 		// 도구가 만든 조각 — 판정이 전과 같다.
 		{"생성 OpenSSL KEM", fOSSL, fInject, mlkem, "", ""},
 		{"생성 JCA KEM", fJCA, fInject, mlkem, "", ""},
 		{"생성 목표 없음", fOSSL, fConfig, "", "", "target_algorithm is unset"},
 		{"생성 JCA 목표 없음", fJCA, fInject, "", "", "target_algorithm is unset"},
+		{"생성 JCA 모르는 목표", fJCA, fInject, "no-such-alg", "", "does not resolve"},
+		{"생성 JCA 서명", fJCA, fInject, "ML-DSA", "", "signature algorithm"},
+		{"생성 JCA config-only", fJCA, fConfig, mlkem, "", "does not enable a hybrid group"},
 		{"생성 서명", fOSSL, fConfig, "ML-DSA", "", "stays commented out on purpose"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -192,7 +201,7 @@ func TestBlankSlotDoesNotHideAPlaceholder(t *testing.T) {
 // 한 계획에 L1과 L2 이상이 섞이면 경고도 조치마다 갈린다. 플레이북에 놓인 조각과 경고 대상이 같아야 한다.
 func TestWarningsFollowEachActionsLevel(t *testing.T) {
 	mk := func(id, slot string, l provisioningv1.DeployAutomationLevel) *provisioningv1.RemediationAction {
-		a := fragAction(id, fJCA, fInject, "", "security.provider."+slot+"=<fill>\n# jdk.tls.namedGroups=\n")
+		a := fragAction(id, fJCA, fInject, "ML-DSA", "security.provider."+slot+"=<fill>\n")
 		a.AutomationLevel = l
 		return a
 	}
@@ -231,6 +240,147 @@ func TestWarningsFollowEachActionsLevel(t *testing.T) {
 	for k, w := range all(unset, fL2) {
 		if want := map[bool]int{true: 1, false: 2}[k == "conflict"]; len(w) != want {
 			t.Errorf("기본값 L2, %s: %d건이어야 한다: %v", k, want, w)
+		}
+	}
+}
+
+// v0.29.1까지의 도구가 만든 조각이 계획에 저장되어 있으면, 그대로 놓되 도구가 만든 것으로 판정한다. 그러지
+// 않으면 목표가 빈 옛 계획의 빈칸이 판을 올린 것만으로 사라진다.
+func TestStoredFragmentsOfEarlierVersions(t *testing.T) {
+	const kem = "jdk.tls.namedGroups=X25519MLKEM768,x25519\n"
+	const none = "# jdk.tls.namedGroups: the target is not a hybrid KEM group (signature or unknown) — set this by hand\n"
+	old := func(a *provisioningv1.RemediationAction, line string) string {
+		out := provisioning.Render(a)
+		at := strings.LastIndex(strings.TrimRight(out, "\n"), "\n") + 1
+		if !strings.Contains(out[at:], "does not change the groups") {
+			t.Fatalf("전제가 틀렸다 — 주입 조각의 끝 줄이 그룹 안내여야 한다:\n%s", out)
+		}
+		return out[:at] + line
+	}
+	for _, tc := range []struct{ name, choice, target, line, groups, class string }{
+		{"BC, ML-KEM", "BC", mlkem, kem, "", ""},
+		{"BC, 목표 없음", "BC", "", none, "target_algorithm is unset", ""},
+		{"BC, 모르는 목표", "BC", "no-such-alg", none, "does not resolve", ""},
+		{"모르는 provider", "acme", mlkem, kem, "", "provider_class is unset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fragAction("a1", fJCA, fInject, tc.target, "")
+			a.ProviderChoice = tc.choice
+			a.ConfigArtifact = old(a, tc.line)
+			for want, w := range map[string][]string{
+				"g" + tc.groups: provisioning.TargetAlgorithmWarningsAt(planOf(a), fL2),
+				"c" + tc.class:  provisioning.ProviderClassWarningsAt(planOf(a), fL2),
+			} {
+				if want = want[1:]; want == "" && len(w) != 0 || want != "" && (len(w) != 1 || !strings.Contains(w[0], want)) {
+					t.Errorf("기대 %q: %v", want, w)
+				}
+			}
+			if pb := provisioning.GenerateProvisioningPlaybook(planOf(a), fL2); !strings.Contains(pb, "          "+strings.TrimRight(tc.line, "\n")) {
+				t.Errorf("저장된 조각은 고치지 않고 놓아야 한다:\n%s", pb)
+			}
+		})
+	}
+}
+
+// 주입의 안내 둘 — 그룹이 바뀌지 않는다는 것과, BC 없이 BCJSSE만 지정했다는 것.
+func TestProviderTLSNotices(t *testing.T) {
+	const (
+		bc   = "org.bouncycastle.jce.provider.BouncyCastleProvider"
+		fips = "org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider"
+		pqc  = "org.bouncycastle.pqc.jcajce.provider.BouncyCastlePQCProvider"
+		tls  = "org.bouncycastle.jsse.provider.BouncyCastleJsseProvider"
+	)
+	reg := func(classes ...string) string {
+		var b strings.Builder
+		for i, c := range classes {
+			b.WriteString("security.provider." + string(rune('2'+i)) + "=" + c + "\n")
+		}
+		return b.String()
+	}
+	for _, tc := range []struct {
+		name, artifact string
+		n              int  // 안내 수
+		alone          bool // BC를 확인하라는 안내가 있는가
+	}{
+		{"BC만", reg(bc), 1, false},
+		{"BCJSSE만", reg(tls), 2, true},
+		{"BCJSSE에 인자", reg(tls + " fips:BC"), 2, true},
+		{"BC, BCJSSE", reg(bc, tls), 1, false},
+		{"BCJSSE, BC", reg(tls, bc), 1, false},
+		{"BC, 인자를 붙인 BCJSSE", reg(bc, tls+" fips:BC"), 1, false},
+		{"BCFIPS, BCJSSE", reg(fips, tls+" fips:BCFIPS"), 1, false},
+		{"BCPQC는 BC가 아니다", reg(pqc, tls), 2, true},
+		{"BC가 주석", "#" + reg(bc) + "security.provider.3=" + tls + "\n", 2, true},
+		{"BC가 빈 자리 뒤에 있어 읽히지 않는다", reg(tls, "", bc), 2, true},
+		{"BCJSSE가 빈 자리 뒤에 있어 읽히지 않는다", reg(bc, "", tls), 1, false},
+		{"이름 BCJSSE는 등록이 아니다", reg("BCJSSE"), 1, false},
+		{"자리표시자뿐", reg("<acme: check>"), 0, false},
+		{"등록 줄 없음", "keystore.type=pkcs12\n", 0, false},
+		{"생성 BC", "", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fragAction("a1", fJCA, fInject, mlkem, tc.artifact)
+			w := provisioning.ProviderTLSNoticesAt(planOf(a), fL2)
+			all := strings.Join(w, "\n")
+			if len(w) != tc.n || strings.Contains(all, "Check whether the target JVM already registers BC") != tc.alone {
+				t.Errorf("안내 %d건, BC 확인=%v이어야 한다: %v", tc.n, tc.alone, w)
+			}
+			if tc.n > 0 && !strings.Contains(all, "specifies a provider registration") {
+				t.Errorf("등록을 지정한다는 말이 없다: %v", w)
+			}
+			a.AutomationLevel = fL1
+			if w := provisioning.ProviderTLSNoticesAt(planOf(a), fL2); len(w) != 0 {
+				t.Errorf("L1은 조각을 놓지 않는다: %v", w)
+			}
+		})
+	}
+	gen := fragAction("a1", fJCA, fInject, mlkem, "")
+	gen.ProviderChoice, gen.ProviderClass = "BCJSSE", tls
+	if w := provisioning.ProviderTLSNotices(planOf(gen)); len(w) != 2 {
+		t.Errorf("provider_class로 만든 BCJSSE 등록도 알려야 한다: %v", w)
+	}
+	for _, a := range []*provisioningv1.RemediationAction{fragAction("a1", fJCA, fConfig, mlkem, reg(tls)), fragAction("a1", fOSSL, fInject, mlkem, "")} {
+		if w := provisioning.ProviderTLSNotices(planOf(a)); len(w) != 0 {
+			t.Errorf("JCA 주입이 아니면 안내가 없다: %v", w)
+		}
+	}
+}
+
+// 2번 자리는 JDK 기본값에서 SunRsaSign의 자리다. JAR이 없으면 RSA 키 생성을 맡을 provider가 없어진다(실측 17 이상).
+func TestSlotTwoWarningTellsWhatAMissingJarCosts(t *testing.T) {
+	for artifact, want := range map[string]bool{
+		"":                                 true,
+		"security.provider.2=com.acme.P\n": true,
+		"security.provider.2=com.acme.P\nsecurity.provider.3=com.acme.Q\n":                  true,
+		"security.provider.3=com.acme.P\n":                                                  false,
+		"security.provider.12=com.acme.P\n":                                                 false,
+		"security.provider.2=com.acme.P\nsecurity.provider.3=SunRsaSign\n":                  false,
+		"security.provider.2=com.acme.P\nsecurity.provider.3=sun.security.rsa.SunRsaSign\n": false,
+	} {
+		w := provisioning.ProviderSlotWarningsAt(planOf(fragAction("a1", fJCA, fInject, mlkem, artifact)), fL2)
+		if len(w) != 1 || (strings.Contains(w[0], "generate RSA keys") && strings.Contains(w[0], "17.0.19")) != want {
+			t.Errorf("%q: RSA 안내=%v이어야 한다: %v", artifact, want, w)
+		}
+	}
+}
+
+// config-only를 L3로 내면 하는 일 없이 활성화와 재시작이 돈다.
+func TestJCAConfigOnlyAtL3SaysTheHooksStillRun(t *testing.T) {
+	a := fragAction("a1", fJCA, fConfig, mlkem, "")
+	for _, tc := range []struct {
+		own, def provisioningv1.DeployAutomationLevel
+		hooks    *provisioningv1.ActivationHooks
+		want     bool
+	}{
+		{fL3, fL2, &provisioningv1.ActivationHooks{Restart: "svc restart"}, true},
+		{fL0, fL3, &provisioningv1.ActivationHooks{Activate: "x"}, true},
+		{fL2, fL3, &provisioningv1.ActivationHooks{Restart: "svc restart"}, false},
+		{fL3, fL2, nil, false},
+	} {
+		a.AutomationLevel, a.Activation = tc.own, tc.hooks
+		w := provisioning.TargetAlgorithmWarningsAt(planOf(a), tc.def)
+		if len(w) != 1 || strings.Contains(w[0], "hooks still run") != tc.want {
+			t.Errorf("%s/%s: 훅 안내=%v이어야 한다: %v", tc.own, tc.def, tc.want, w)
 		}
 	}
 }

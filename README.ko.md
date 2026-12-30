@@ -103,7 +103,8 @@ ansible-playbook -i targets.ini provision-rollback.yml
 | `plan not finalized — provisioning refused` | `status`가 FINALIZED가 아니거나 `approvalSignatures`가 비어 있습니다. 대개 **`pqcota-approve`를 건너뛴 것**입니다. 판정이 끝난 계획은 `IN_REVIEW`로 도착하고 승인이 이를 올립니다 |
 | `refusing to approve: … inconsistent with its own status` | `IN_REVIEW`인데 승인이나 `finalized_at`이 있거나, `FINALIZED`인데 둘 중 하나가 없습니다. 상태를 손으로 고쳐 넣은 것입니다 |
 | 플레이북에 설정 조각이 없음 | `--level l1`입니다. 설정은 L2부터입니다 |
-| 조각에 `Groups`/`namedGroups`가 주석으로만 있음 | `targetAlgorithm`이 KEM이 아니거나 인식되지 않았습니다 |
+| OpenSSL 조각에 `Groups`가 주석으로만 있음 | `targetAlgorithm`이 KEM이 아니거나 인식되지 않았습니다 |
+| JCA 조각에 `jdk.tls.namedGroups` 줄이 없거나 주석만 있음 | 의도한 것입니다. JDK는 TLS 그룹을 `java.security`에서 읽지 않습니다. [명령 설명](cmd/README.ko.md)을 보세요 |
 | 플레이북에 조치가 주석으로만 있음 | 그 `kind`는 설정으로 배포할 수 없습니다(포크 교체, 재빌드 등) |
 | provider 클래스 이름이 `<…confirm>`으로 나옴 | `providerChoice`가 BC 계열이 아닙니다. 알맞은 클래스 이름으로 바꾸세요 |
 | `Could not find or access '…so'`(실행 시) | 모듈 원본을 찾지 못했습니다. `files/`에 두거나 `-e pqcota_module_src_<name>=`로 넘기세요 |

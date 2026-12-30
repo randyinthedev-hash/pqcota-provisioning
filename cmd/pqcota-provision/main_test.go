@@ -355,6 +355,10 @@ func TestExitStatusFollowsThePlacedFragment(t *testing.T) {
 		{"그룹이 주석인 조각", plan(act("a", "OPENSSL", l2, `# Groups = X25519MLKEM768\n`)), 3, "commented out", ""},
 		{"그룹 줄이 없는 조각", plan(act("a", "OPENSSL", l2, `[p]\nactivate = 1\n`)), 3, "has no Groups line", ""},
 		{"JCA 등록만 있는 조각", plan(act("a", "JCA", l2, `security.provider.3=com.acme.P\n`)), 0, "takes over slot 3", "slot 2"},
+		{"JCA 그룹 줄이 주석인 조각", plan(act("a", "JCA", l2, `security.provider.3=com.acme.P\n# jdk.tls.namedGroups=x\n`)), 0, "specifies a provider registration", "commented out"},
+		{"JCA 그룹 줄이 주석이고 빈 자리가 있는 조각", plan(act("a", "JCA", l2, `security.provider.2=com.acme.P\nsecurity.provider.3=\n# jdk.tls.namedGroups=x\n`)), 3, "ends up empty", "commented out"},
+		{"BCJSSE만 지정한 조각", plan(act("a", "JCA", l2, `security.provider.2=org.bouncycastle.jsse.provider.BouncyCastleJsseProvider\n`)), 0, "Check whether the target JVM already registers BC", "exit 3"},
+		{"JCA config-only", strings.Replace(plan(act("a", "JCA", l2, `jdk.tls.namedGroups=X25519MLKEM768\n`)), "PROVIDER_INJECT", "CONFIG_ONLY", 1), 3, "does not enable a hybrid group", "specifies a provider registration"},
 		{"DEFAULT에서 목표 그룹을 뺀 조각", plan(act("a", "OPENSSL", l2, `Groups = DEFAULT:-X25519MLKEM768\n`)), 3, "does not name", ""},
 		{"뺐다가 다시 더한 조각", plan(act("a", "OPENSSL", l2, `Groups = DEFAULT:-X25519MLKEM768:X25519MLKEM768\n`)), 0, "", "⚠ [provision] action"},
 		{"유일한 등록을 빈 값으로 덮은 조각", plan(act("a", "JCA", l2, `security.provider.3=com.acme.P\nsecurity.provider.3=\n`)), 3, "ends up empty", "takes over"},
@@ -387,8 +391,8 @@ func TestLevelFlagReachesTheFragmentWarnings(t *testing.T) {
 	bin := buildCLI(t)
 	act := func(id, slot string) string {
 		return `{"id":"` + id + `","targetNodeId":"n1","findingId":"f1","cryptoRuntime":"CRYPTO_RUNTIME_JCA",
-  "kind":"REMEDIATION_KIND_PROVIDER_INJECT","providerChoice":"acme",
-  "configArtifact":"security.provider.` + slot + `=<fill>\n# jdk.tls.namedGroups=\n"}`
+  "kind":"REMEDIATION_KIND_PROVIDER_INJECT","providerChoice":"acme","targetAlgorithm":"ML-DSA",
+  "configArtifact":"security.provider.` + slot + `=<fill>\nsecurity.provider.9=com.acme.P\n"}`
 	}
 	plan := writePlan(t, `{"id":"t-lvl","status":"PLAN_STATUS_FINALIZED","scope":"ring-0","approvalSignatures":["reviewer:test"],
   "derivedFromSnapshotId":"snap-1","rulesetVersion":"rs-1","finalizedAt":"2026-09-10T00:00:00Z",
@@ -398,7 +402,7 @@ func TestLevelFlagReachesTheFragmentWarnings(t *testing.T) {
 		cmd := exec.Command(bin, "--level", level, unverified, plan)
 		cmd.Stderr = &stderr
 		_ = cmd.Run()
-		for _, w := range []string{"takes over slot", "still holds a placeholder", "is commented out", "different config fragments"} {
+		for _, w := range []string{"take over those slots", "specifies a provider registration", "still holds a placeholder", "is a signature algorithm", "different config fragments"} {
 			if got := strings.Contains(stderr.String(), w); got != want {
 				t.Errorf("--level %s: %q 있음=%v, 기대 %v:\n%s", level, w, got, want, stderr.String())
 			}

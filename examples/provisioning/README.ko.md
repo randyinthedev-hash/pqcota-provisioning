@@ -40,7 +40,7 @@
 
 | 케이스 | 관측된 상황 | `kind` · `providerChoice` | 생성되는 것 |
 |---|---|---|---|
-| [`jca-native-config-only`](plans/jca-native-config-only.json) | JDK 네이티브 PQC | `CONFIG_ONLY` | `jdk.tls.namedGroups=…` 한 줄. 등록되는 provider는 없습니다 |
+| [`jca-native-config-only`](plans/jca-native-config-only.json) | JDK 네이티브 PQC | `CONFIG_ONLY` | 주석만 있는 조각. **종료 상태는 3입니다.** `java.security`로는 TLS 그룹을 켤 수 없습니다 |
 | [`jca-provider-inject-bc`](plans/jca-provider-inject-bc.json) | PQC가 없는 provider 체인 | `PROVIDER_INJECT` · `BC` | 배치한 JAR + `security.provider.2=org.bouncycastle.jce.provider.BouncyCastleProvider` |
 | [`jca-fips-bcfips`](plans/jca-fips-bcfips.json) | **규제 대상 자산** | `PROVIDER_INJECT` · `BCFIPS` | 같은 흐름이지만 **등록 클래스가 다릅니다**(`BouncyCastleFipsProvider`). FIPS용 등록 경로입니다 |
 | [`jca-eol-jdk-upgrade`](plans/jca-eol-jdk-upgrade.json) | EOL JDK | `JDK_UPGRADE` | **아무것도 배치하지 않습니다.** 수동 단계 주석이 남습니다 |

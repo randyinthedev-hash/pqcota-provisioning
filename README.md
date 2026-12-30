@@ -103,7 +103,8 @@ The activation and restart commands come from the plan's `activation` hook. With
 | `plan not finalized — provisioning refused` | `status` is not FINALIZED, or `approvalSignatures` is empty. Usually **`pqcota-approve` was skipped** — a judged plan arrives as `IN_REVIEW` and approval raises it |
 | `refusing to approve: … inconsistent with its own status` | `IN_REVIEW` with an approval or a `finalized_at`, or `FINALIZED` missing either. The status was edited in by hand |
 | the playbook has no config fragment | you are on `--level l1`. Config starts at L2 |
-| the fragment has `Groups`/`namedGroups` only as a comment | `targetAlgorithm` is not a KEM, or was not recognized |
+| the OpenSSL fragment has `Groups` only as a comment | `targetAlgorithm` is not a KEM, or was not recognized |
+| the JCA fragment has no `jdk.tls.namedGroups` line, or holds comments only | intended. The JDK does not take its TLS groups from `java.security`: see [the command reference](cmd/README.md) |
 | the playbook has the remediation only as a comment | that `kind` cannot be deployed via config (fork replacement, rebuild, and so on) |
 | the provider class name comes out as `<…confirm>` | `providerChoice` is not in the BC family — replace it with the proper class name |
 | `Could not find or access '…so'` (at run time) | the module source was not found — put it in `files/` or pass `-e pqcota_module_src_<name>=` |

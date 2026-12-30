@@ -28,7 +28,7 @@ OpenSSL provider(`oqsprovider.so`)는 받아 올 수 없습니다. 배포판과 
 
 그 비교는 중요한 사실 하나를 드러냅니다. `security.provider.2=`는 **끼워 넣는 것이 아니라 그 자리를 대체합니다.** JDK 21에서는 원래 2번이던 `SunRsaSign`이 목록에서 빠지고 RSA 서비스가 새 provider의 구현으로 옮겨 갑니다. 밀어내지 않으려면 끼워 넣기 전에 대상 노드의 `java.security`에서 뒤쪽 번호를 하나씩 내려야 합니다. 그러려면 그 노드의 원본을 알아야 하므로 도구가 대신 하지 않습니다.
 
-`jca-native-config-only`로 실행하면 점검하는 알고리즘 셋(`ML-KEM`, `ML-KEM-768`, `ML-DSA`)이 모두 **없음**으로 나옵니다. provider를 등록하지 않는 케이스이고 JDK 21에는 네이티브 ML-KEM이 없습니다. 이것도 정직한 결과입니다.
+`jca-native-config-only`로 실행하면 provider 목록에 **차이가 없습니다.** 이 조각에는 주석만 있기 때문입니다. 점검하는 알고리즘 셋(`ML-KEM`, `ML-KEM-768`, `ML-DSA`)이 있는지는 JDK 빌드에만 달려 있습니다. Temurin 21.0.13은 셋을 모두 자체로 제공합니다.
 
 생성된 플레이북을 **실제로 실행하려면** 모듈이 컨트롤러에 있어야 합니다. Ansible `copy`는 `src`를 플레이북 옆의 `files/`에서도 찾으므로, 여기에 두면 인자 없이 동작합니다.
 

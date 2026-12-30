@@ -84,23 +84,28 @@ func TestRenderOpenSSLNonConfig(t *testing.T) {
 	}
 }
 
-// JCA config-only (JDK 네이티브): namedGroups config만, provider 등록 없음(프로비저닝 설계 §4.2).
+// JCA config-only — 살아 있는 줄이 없는 조각이다. 파일은 여전히 놓이므로 비어 있으면 안 되고, 왜 아무것도
+// 설정하지 않는지가 조각에 있어야 한다.
 func TestRenderJCAConfigOnly(t *testing.T) {
 	art := provisioning.Render(action(commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA,
 		provisioningv1.RemediationKind_REMEDIATION_KIND_CONFIG_ONLY, "ML-KEM (FIPS 203)", "JDK-native"))
-	if !strings.Contains(art, "jdk.tls.namedGroups") {
-		t.Errorf("JCA config-only is missing namedGroups:\n%s", art)
+	for _, line := range strings.Split(strings.TrimRight(art, "\n"), "\n") {
+		if !strings.HasPrefix(line, "#") {
+			t.Errorf("a JCA config-only fragment must be comments only, found %q", line)
+		}
 	}
-	if strings.Contains(art, "security.provider.") {
-		t.Errorf("config-only must register no provider:\n%s", art)
+	for _, want := range []string{"ML-KEM (FIPS 203)", "sets nothing", "system property jdk.tls.namedGroups"} {
+		if !strings.Contains(art, want) {
+			t.Errorf("the config-only fragment is missing %q:\n%s", want, art)
+		}
 	}
 }
 
-// JCA provider-inject: provider 클래스 등록 + JAR 배치 + namedGroups(프로비저닝 설계 §4.2). BC/BCFIPS 라우팅.
+// JCA provider-inject: provider 클래스 등록 + JAR 배치(프로비저닝 설계 §4.2). BC/BCFIPS 라우팅.
 func TestRenderJCAProviderInject(t *testing.T) {
 	bc := provisioning.Render(action(commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA,
 		provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT, "ML-KEM (FIPS 203)", "BC"))
-	for _, want := range []string{"security.provider.", "BouncyCastleProvider", "jdk.tls.namedGroups"} {
+	for _, want := range []string{"security.provider.", "BouncyCastleProvider", "does not change the groups"} {
 		if !strings.Contains(bc, want) {
 			t.Errorf("the BC provider-inject is missing %q:\n%s", want, bc)
 		}
@@ -201,18 +206,22 @@ func TestBCDefaultClassStatesVersionAssumption(t *testing.T) {
 	}
 }
 
-// 폴백 그룹은 장식이 아니다 — 실측: jdk.tls.namedGroups에 **미지 그룹만** 주면 JDK 21의 JSSE가
-// 초기화 자체에 실패한다(ExceptionInInitializerError). 고전 그룹을 함께 두는 것이 앱의 TLS가
-// 죽지 않게 하는 유일한 이유다. 이 줄이 사라지면 생성물이 앱을 망가뜨린다.
-func TestNamedGroupsAlwaysKeepsClassicFallback(t *testing.T) {
-	for _, kind := range []provisioningv1.RemediationKind{
-		provisioningv1.RemediationKind_REMEDIATION_KIND_CONFIG_ONLY,
-		provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT,
-	} {
-		out := provisioning.Render(action(commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA, kind, "ML-KEM (FIPS 203)", "BC"))
-		if !strings.Contains(out, "jdk.tls.namedGroups=X25519MLKEM768,x25519") {
-			t.Errorf("%s: with PQC groups alone JSSE will not come up — a classical fallback is required:\n%s", kind, out)
+// 생성 JCA 조각에는 그룹 줄이 없다. JDK의 TLS도 BCJSSE도 java.security의 jdk.tls.namedGroups를 읽지 않으므로
+// (실측: Temurin 8~25, BouncyCastle 1.85) 적어 두면 설정된 것처럼 읽히기만 한다. 주석으로도 남기지 않는다.
+func TestGeneratedJCAFragmentsSetNoGroups(t *testing.T) {
+	for _, kind := range []provisioningv1.RemediationKind{fConfig, fInject} {
+		for _, target := range []string{mlkem, "Kyber768", "ML-DSA (FIPS 204)", ""} {
+			out := provisioning.Render(action(fJCA, kind, target, "BC"))
+			for _, bad := range []string{"jdk.tls.namedGroups=", "jdk.tls.namedGroups:", "X25519"} {
+				if strings.Contains(out, bad) {
+					t.Errorf("%s %q: %q가 있으면 안 된다:\n%s", kind, target, bad, out)
+				}
+			}
 		}
+	}
+	// 목표가 다르면 조각도 달라야 한다 — 같아지면 배치 경로가 합쳐져 롤백이 옛 경로를 놓친다.
+	if provisioning.Render(action(fJCA, fConfig, mlkem, "")) == provisioning.Render(action(fJCA, fConfig, "Kyber768", "")) {
+		t.Error("목표가 다른 두 config-only 조각이 같다")
 	}
 }
 
