@@ -331,3 +331,75 @@ func TestMalformedSnapshotReferenceIsIncompleteWithoutDSN(t *testing.T) {
 		t.Error("플레이북이 나오지 않았다 — 막는 것이 아니라 드러내는 것이다")
 	}
 }
+
+// 종료 상태는 **배치되는 조각**이 정한다. 다른 빈칸이 없는 계획만 써서, 3이 나오면 그 조각 때문임이 드러나게 한다.
+func TestExitStatusFollowsThePlacedFragment(t *testing.T) {
+	bin := buildCLI(t)
+	plan := func(actions ...string) string {
+		return `{"id":"t-frag","status":"PLAN_STATUS_FINALIZED","scope":"ring-0","approvalSignatures":["reviewer:test"],
+  "derivedFromSnapshotId":"snap-1","rulesetVersion":"rs-1","finalizedAt":"2026-09-10T00:00:00Z",
+  "actions":[` + strings.Join(actions, ",") + `]}`
+	}
+	act := func(id, runtime, level, artifact string) string {
+		return `{"id":"` + id + `","targetNodeId":"n1","findingId":"f1","cryptoRuntime":"CRYPTO_RUNTIME_` + runtime + `",
+    "kind":"REMEDIATION_KIND_PROVIDER_INJECT","providerChoice":"acme","automationLevel":"DEPLOY_AUTOMATION_LEVEL_` + level + `",
+    "configArtifact":"` + artifact + `"}`
+	}
+	const l1, l2 = "L1_STAGE_ONLY", "L2_STAGE_INSTALL"
+	for _, tc := range []struct {
+		name, plan string
+		exit       int
+		has, hasNo string
+	}{
+		{"그룹을 켠 조각", plan(act("a", "OPENSSL", l2, `Groups = X25519MLKEM768\n`)), 0, "", "⚠ [provision] action"},
+		{"그룹이 주석인 조각", plan(act("a", "OPENSSL", l2, `# Groups = X25519MLKEM768\n`)), 3, "commented out", ""},
+		{"그룹 줄이 없는 조각", plan(act("a", "OPENSSL", l2, `[p]\nactivate = 1\n`)), 3, "has no Groups line", ""},
+		{"JCA 등록만 있는 조각", plan(act("a", "JCA", l2, `security.provider.3=com.acme.P\n`)), 0, "takes over slot 3", "slot 2"},
+		{"DEFAULT에서 목표 그룹을 뺀 조각", plan(act("a", "OPENSSL", l2, `Groups = DEFAULT:-X25519MLKEM768\n`)), 3, "does not name", ""},
+		{"뺐다가 다시 더한 조각", plan(act("a", "OPENSSL", l2, `Groups = DEFAULT:-X25519MLKEM768:X25519MLKEM768\n`)), 0, "", "⚠ [provision] action"},
+		{"유일한 등록을 빈 값으로 덮은 조각", plan(act("a", "JCA", l2, `security.provider.3=com.acme.P\nsecurity.provider.3=\n`)), 3, "ends up empty", "takes over"},
+		{"L1만", plan(act("a", "OPENSSL", l1, `# Groups = x\n`)), 0, "", "⚠ [provision] action"},
+		{"L1과 L2가 섞임", plan(act("a", "OPENSSL", l1, `# Groups = x\n`), act("b", "OPENSSL", l2, `Groups = X25519MLKEM768\n`)), 0, "", "different config fragments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			cmd := exec.Command(bin, unverified, writePlan(t, tc.plan))
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			_ = cmd.Run()
+			if got := cmd.ProcessState.ExitCode(); got != tc.exit {
+				t.Errorf("종료 상태 %d, 기대 %d:\n%s", got, tc.exit, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.has) {
+				t.Errorf("%q가 없다:\n%s", tc.has, stderr.String())
+			}
+			if tc.hasNo != "" && strings.Contains(stderr.String(), tc.hasNo) {
+				t.Errorf("%q가 있으면 안 된다:\n%s", tc.hasNo, stderr.String())
+			}
+		})
+	}
+}
+
+// `--level`은 수준을 말하지 않은 조치의 기본값이다. 플레이북뿐 아니라 조각 경고 넷에도 그대로 닿아야 한다.
+// 수준을 말하지 않은 것 자체가 빈칸이라 종료 상태는 둘 다 3이므로, 경고 문구로 가른다.
+func TestLevelFlagReachesTheFragmentWarnings(t *testing.T) {
+	bin := buildCLI(t)
+	act := func(id, slot string) string {
+		return `{"id":"` + id + `","targetNodeId":"n1","findingId":"f1","cryptoRuntime":"CRYPTO_RUNTIME_JCA",
+  "kind":"REMEDIATION_KIND_PROVIDER_INJECT","providerChoice":"acme",
+  "configArtifact":"security.provider.` + slot + `=<fill>\n# jdk.tls.namedGroups=\n"}`
+	}
+	plan := writePlan(t, `{"id":"t-lvl","status":"PLAN_STATUS_FINALIZED","scope":"ring-0","approvalSignatures":["reviewer:test"],
+  "derivedFromSnapshotId":"snap-1","rulesetVersion":"rs-1","finalizedAt":"2026-09-10T00:00:00Z",
+  "actions":[`+act("a", "7")+`,`+act("b", "8")+`]}`)
+	for level, want := range map[string]bool{"l1": false, "l2": true} {
+		var stderr strings.Builder
+		cmd := exec.Command(bin, "--level", level, unverified, plan)
+		cmd.Stderr = &stderr
+		_ = cmd.Run()
+		for _, w := range []string{"takes over slot", "still holds a placeholder", "is commented out", "different config fragments"} {
+			if got := strings.Contains(stderr.String(), w); got != want {
+				t.Errorf("--level %s: %q 있음=%v, 기대 %v:\n%s", level, w, got, want, stderr.String())
+			}
+		}
+	}
+}

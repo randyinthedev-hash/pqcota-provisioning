@@ -229,9 +229,15 @@ func ConfigDests(as []*provisioningv1.RemediationAction) map[string]string {
 	return out
 }
 
-// ConfigConflictWarnings — 한 노드·런타임에 서로 다른 조각이 둘 이상이라 경로를 나눈 경우를 알린다.
-// 나누기만 하면 **어느 것도 참조되지 않는다** — 사용자가 활성화 훅에서 고를 수 있게 크게 알린다(§2.5).
+// ConfigConflictWarnings — ConfigConflictWarningsAt을 기본 수준 L2로 부른다.
 func ConfigConflictWarnings(plan *provisioningv1.FinalizedPlan) []string {
+	return ConfigConflictWarningsAt(plan, defaultLevel)
+}
+
+// ConfigConflictWarningsAt — 한 노드·런타임에 서로 다른 조각이 둘 이상이라 경로를 나눈 경우를 알린다.
+// 나누기만 하면 **어느 것도 참조되지 않는다** — 사용자가 활성화 훅에서 고를 수 있게 크게 알린다(§2.5).
+// 플레이북과 같이 **조각이 배치되는 조치만** 센다. L1 조치의 조각은 놓이지 않으므로 충돌하지 않는다.
+func ConfigConflictWarningsAt(plan *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
 	byNode := map[string][]*provisioningv1.RemediationAction{}
 	var order []string
 	for _, a := range plan.GetActions() {
@@ -244,7 +250,7 @@ func ConfigConflictWarnings(plan *provisioningv1.FinalizedPlan) []string {
 	var out []string
 	for _, node := range order {
 		paths := map[string]bool{}
-		for _, d := range ConfigDests(byNode[node]) {
+		for _, d := range ConfigDests(actionsAt(byNode[node], level, installsAt)) {
 			paths[d] = true
 		}
 		var split []string

@@ -289,17 +289,19 @@ func reportWarnings(plan *provisioningv1.FinalizedPlan, level provisioningv1.Dep
 
 	n := 0
 	if !rollback {
-		// 산출물이 그대로는 불완전한 조치(JCA provider_class 미확정 → java.security placeholder)를
+		// 이 넷은 플레이북이 실제로 배치하는 조각을 읽는다 — 조치별 수준과 계획이 직접 적은 조각을 따른다.
+		//
+		// 산출물이 그대로는 불완전한 조치(provider 등록이 없거나 클래스 이름이 placeholder)를
 		// 알리지 않고 통과시키지 않는다 — 조각 안 ⚠는 열어봐야 보이므로 여기서 stderr로 크게 알린다(§2.5).
-		n += say(provisioning.ProviderClassWarnings(plan))
+		n += say(provisioning.ProviderClassWarningsAt(plan, level))
 		// provider 주입은 java.security의 한 자리를 대체한다 — 무엇이 밀려나는지 알린다.
 		// 이것은 안내라 불완전으로 세지 않는다.
-		say(provisioning.ProviderSlotWarnings(plan))
+		say(provisioning.ProviderSlotWarningsAt(plan, level))
 		// 같은 런타임에 조각이 여러 개면 경로를 나눴다는 사실을 알린다 — 나눈 채 두면 참조되지 않는다.
-		n += say(provisioning.ConfigConflictWarnings(plan))
-		// 목표 알고리즘이 그룹으로 안 풀리면 조각의 Groups 줄이 주석으로 나간다 — 배치해도 아무것도
-		// 켜지지 않는데, 그 사실이 조각 안에만 적혀 있어 열어보지 않으면 모른다.
-		n += say(provisioning.TargetAlgorithmWarnings(plan))
+		n += say(provisioning.ConfigConflictWarningsAt(plan, level))
+		// 조각이 목표 그룹을 켜지 않으면(줄이 주석이거나, 필요한데 없거나, 다른 그룹이거나) 배치해도 목표가
+		// 이뤄지지 않는데, 그 사실이 조각 안에만 있어 열어보지 않으면 모른다.
+		n += say(provisioning.TargetAlgorithmWarningsAt(plan, level))
 	}
 	// L3인데 훅이 비면 무엇이 **일어나지 않는지** 알린다 — 활성화 방법을 추측하지 않기 때문(§2.5).
 	n += say(provisioning.ActivationWarnings(plan, level))

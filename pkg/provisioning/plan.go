@@ -6,8 +6,8 @@ package provisioning
 import (
 	"errors"
 	"fmt"
+	"strings"
 
-	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	provisioningv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/provisioning/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/registry"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/sign"
@@ -168,78 +168,178 @@ func AutomationLevelWarnings(p *provisioningv1.FinalizedPlan) []string {
 	return out
 }
 
-// TargetAlgorithmWarnings — 목표 알고리즘이 하이브리드 그룹으로 풀리지 않는 config 조치.
+// 아래 경고 넷은 **플레이북이 실제로 배치하는 조각**을 읽는다(placedConfigs·ActionConfig). 그래서 조각을
+// 놓지 않는 L1 조치에는 나오지 않고, 계획이 직접 적은 조각은 적힌 대로 판정한다.
 //
-// 그런 조치의 조각은 `Groups` 줄이 주석 처리된 채 나간다(groupsLine). 즉 **배치해도 아무것도
-// 켜지지 않는다.** 조각 안 주석은 열어봐야 보이므로 여기서 크게 알린다 — ProviderClassWarnings와
-// 같은 이유다. 서명 알고리즘(ML-DSA)이 목표일 때도 걸리지만 **문구가 다르다**: 서명은 그룹으로
-// 협상하지 않아 적을 그룹이 아예 없으므로, 손으로 적으라고 하면 틀린 말이 된다.
-// 하드 블록은 하지 않는다: 사람이 그룹을 손으로 적는 것이 정당한 경로다.
+// level은 조치가 automation_level을 말하지 않을 때의 기본값이다(LevelFor). level을 받지 않는 이름은
+// 기본값을 CLI와 같은 L2로 둔다.
+
+const defaultLevel = provisioningv1.DeployAutomationLevel_DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL
+
+// TargetAlgorithmWarnings — TargetAlgorithmWarningsAt을 기본 수준 L2로 부른다.
 func TargetAlgorithmWarnings(p *provisioningv1.FinalizedPlan) []string {
+	return TargetAlgorithmWarningsAt(p, defaultLevel)
+}
+
+// TargetAlgorithmWarningsAt — 배치해도 목표 알고리즘의 그룹이 켜지지 않는 조각.
+//
+// 조각 안의 주석은 열어봐야 보이므로 여기서 크게 알린다. 서명 알고리즘(ML-DSA)이 목표일 때는
+// **문구가 다르다**: 서명은 그룹으로 협상하지 않아 적을 그룹이 아예 없으므로, 손으로 적으라고 하면
+// 틀린 말이 된다. 하드 블록은 하지 않는다: 사람이 그룹을 손으로 적는 것이 정당한 경로다.
+//
+// 그룹 줄이 **없을 때**는 그 줄이 필요한지로 가른다(실측):
+//   - OpenSSL: 3.0.13은 oqsprovider를 켜도 Groups가 없으면 하이브리드를 제안하지 않는다. 3.5.9는 기본으로
+//     제안한다. 계획은 노드의 판을 말하지 않으므로 어느 쪽인지 알 수 없다 → 알린다.
+//   - JCA provider 주입: JDK의 TLS는 jdk.tls.namedGroups를 시스템 속성에서만 읽는다(21·25). java.security에
+//     그 줄이 없는 것은 빠진 것이 아니다 → 알리지 않는다. 조각이 할 일은 provider 등록이다.
+//   - JCA config-only: 등록도 그룹도 없으면 조각이 하는 일이 없다 → 알린다.
+func TargetAlgorithmWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
 	var out []string
-	for _, a := range p.GetActions() {
-		switch a.GetKind() {
-		case provisioningv1.RemediationKind_REMEDIATION_KIND_CONFIG_ONLY,
-			provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT:
-		default:
-			continue // config로 내지 않는 조치는 Groups 줄 자체가 없다
+	for _, a := range placedConfigs(p.GetActions(), level) {
+		if why := groupsGap(a); why != "" {
+			out = append(out, fmt.Sprintf("action %s (node=%s): %s", a.GetId(), a.GetTargetNodeId(), why))
 		}
-		if hybridGroup(a.GetTargetAlgorithm()) != "" {
-			continue
-		}
-		target := a.GetTargetAlgorithm()
-		var why string
-		switch alg, ok := registry.MatchPQC(target); {
-		case target == "":
-			why = "target_algorithm is unset, so the fragment ships with its Groups line commented out and **deploying it enables nothing**. Name the target, or put the group in by hand."
-		case ok && alg.Kind == registry.KindSignature:
-			// ★ 여기서 "그룹을 손으로 적으라"고 하면 **틀린 말**이다. 서명은 그룹으로 협상하지
-			// 않아서 적을 그룹이 아예 없다. config 조각으로 서명을 바꿀 수 없다는 것이 사실이다.
-			why = fmt.Sprintf("target_algorithm %q is a signature algorithm, which is not negotiated as a TLS group — this config fragment cannot deliver it. The Groups line stays commented out on purpose; the signature change belongs to the certificate and its issuance, not here.", target)
-		default:
-			why = fmt.Sprintf("target_algorithm %q does not resolve to a hybrid KEM group, so the fragment ships with its Groups line commented out and **deploying it enables nothing**. Put the group in by hand before deploying.", target)
-		}
-		out = append(out, fmt.Sprintf("action %s (node=%s): %s", a.GetId(), a.GetTargetNodeId(), why))
 	}
 	return out
 }
 
-// ProviderClassWarnings — 계획을 훑어, JCA provider 주입인데 provider_class를 확정할 수 없어
-// java.security 조각에 **placeholder가 들어가는** 조치를 찾아 경고로 돌린다.
+// groupsGap — 이 조치의 조각이 목표 그룹을 켜지 못하는 이유. 켜거나, 켤 필요가 없으면 "".
+func groupsGap(a *provisioningv1.RemediationAction) string {
+	target, jca := a.GetTargetAlgorithm(), isJCA(a)
+	alg, ok := registry.MatchPQC(target)
+	signature := ok && alg.Kind == registry.KindSignature
+
+	if isGenerated(a) {
+		switch {
+		case hybridGroup(target) != "":
+			return ""
+		case target == "":
+			return "target_algorithm is unset, so the fragment ships with its Groups line commented out and **deploying it enables nothing**. Name the target, or put the group in by hand."
+		case signature:
+			// ★ 여기서 "그룹을 손으로 적으라"고 하면 **틀린 말**이다. 서명은 그룹으로 협상하지
+			// 않아서 적을 그룹이 아예 없다. config 조각으로 서명을 바꿀 수 없다는 것이 사실이다.
+			return fmt.Sprintf("target_algorithm %q is a signature algorithm, which is not negotiated as a TLS group — this config fragment cannot deliver it. The Groups line stays commented out on purpose; the signature change belongs to the certificate and its issuance, not here.", target)
+		default:
+			return fmt.Sprintf("target_algorithm %q does not resolve to a hybrid KEM group, so the fragment ships with its Groups line commented out and **deploying it enables nothing**. Put the group in by hand before deploying.", target)
+		}
+	}
+
+	// 계획이 직접 적은 조각 — 적힌 내용으로 판정한다.
+	if signature {
+		return fmt.Sprintf("target_algorithm %q is a signature algorithm, which is not negotiated as a TLS group — no Groups line in the plan's config_artifact can deliver it. The signature change belongs to the certificate and its issuance, not here.", target)
+	}
+	key := "Groups"
+	if jca {
+		key = "jdk.tls.namedGroups"
+	}
+	wanted := "a PQC group"
+	if ok {
+		wanted = "a group for the target (" + alg.Family + ")"
+	}
+	switch st, value := readGroups(ActionConfig(a), jca, target); st {
+	case groupsPQC:
+		return ""
+	case groupsCommented:
+		why := fmt.Sprintf("the %s line in the plan's config_artifact is commented out, so **deploying the fragment does not enable %s**.", key, wanted)
+		if !jca { // JCA에서는 풀라고 하지 않는다 — java.security의 이 줄은 풀어도 JDK의 TLS가 읽지 않는다
+			why += " Uncomment it with the group filled in."
+		}
+		return why
+	case groupsOther:
+		return fmt.Sprintf("the %s line in the plan's config_artifact (%q) does not name %s, so **deploying the fragment does not enable one**.", key, value, wanted)
+	}
+	switch {
+	case !jca:
+		return "the plan's config_artifact has no Groups line. OpenSSL 3.5 and later offer X25519MLKEM768 by default, but earlier versions offer no provider group unless Groups names it, and the plan does not say which version the node runs. Add the Groups line, or pass --allow-incomplete if the group is set elsewhere."
+	case a.GetKind() == provisioningv1.RemediationKind_REMEDIATION_KIND_CONFIG_ONLY:
+		return "the plan's config_artifact sets no jdk.tls.namedGroups, and a config-only action registers no provider, so **deploying the fragment enables nothing**."
+	}
+	return ""
+}
+
+// ProviderSlotWarnings — ProviderSlotWarningsAt을 기본 수준 L2로 부른다.
+func ProviderSlotWarnings(p *provisioningv1.FinalizedPlan) []string {
+	return ProviderSlotWarningsAt(p, defaultLevel)
+}
+
+// ProviderSlotWarningsAt — provider 주입은 java.security의 **한 자리를 대체**한다. 조각 안 주석은
+// 열어봐야 보이므로, 무엇이 밀려나는지 여기서 크게 알린다(§2.6 — 유실을 알리지 않은 채 두지 않는다).
+// 자리 번호는 배치될 조각에 적힌 것을 쓴다.
+func ProviderSlotWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
+	var out []string
+	for _, a := range placedInjections(p, level) {
+		regs, _ := registrations(ActionConfig(a))
+		var what string
+		switch {
+		case len(regs) == 0:
+			continue // 등록이 없다 — ProviderClassWarnings가 알린다
+		case len(regs) > 1:
+			lines := make([]string, len(regs))
+			for i, r := range regs {
+				lines[i] = "`security.provider." + r.slot + "`"
+			}
+			what = strings.Join(lines, ", ") + " **take over those slots** — whatever the target has there now drops off the list unless one of these lines registers it again. Compare them with the target's java.security first."
+		default:
+			usual := ""
+			if regs[0].slot == "2" {
+				usual = " (usually SunRsaSign on JDK defaults)"
+			}
+			what = fmt.Sprintf("`security.provider.%[1]s` **takes over slot %[1]s** — whatever was provider %[1]s%[2]s drops off the list and its services move to the new provider. To avoid displacing it, renumber the entries below in the target's java.security first, then add this.", regs[0].slot, usual)
+		}
+		out = append(out, fmt.Sprintf("action %s (node=%s): %s", a.GetId(), a.GetTargetNodeId(), what))
+	}
+	return out
+}
+
+// ProviderClassWarnings — ProviderClassWarningsAt을 기본 수준 L2로 부른다.
+func ProviderClassWarnings(p *provisioningv1.FinalizedPlan) []string {
+	return ProviderClassWarningsAt(p, defaultLevel)
+}
+
+// ProviderClassWarningsAt — JCA provider 주입인데 배치될 java.security 조각이 provider를 등록하지 못하는
+// 조치: 클래스 이름이 **placeholder**이거나 등록 줄이 없다.
 //
 // ★ 이것은 Executable(거버넌스 게이트)이 **아니다** — 계획은 유효하고 플레이북도 정상 생성된다.
 // placeholder는 의도된 정직 경로다(FQCN을 추측하지 않고 사람이 채운다 — jca.go). 다만 산출물이
 // 그대로는 불완전하므로, 도구가 알리지 않고 통과시키지 않도록 호출부(pqcota-provision)가 이걸 stderr에
 // 크게 알린다(§2.5 — 불명을 삼키지 않는다). 하드 블록은 "생성→사람이 FQCN 기입→적용"이라는
-// 정당한 워크플로를 막으므로 하지 않는다.
-// ProviderSlotWarnings — provider 주입은 java.security의 **한 자리를 대체**한다. 조각 안 주석은
-// 열어봐야 보이므로, 무엇이 밀려나는지 여기서 크게 알린다(§2.6 — 유실을 알리지 않은 채 두지 않는다).
-func ProviderSlotWarnings(p *provisioningv1.FinalizedPlan) []string {
+// 정당한 워크플로를 막으므로 하지 않는다. OpenSSL은 모듈 경로만 있으면 되어 FQCN이 필요 없다.
+func ProviderClassWarningsAt(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []string {
 	var out []string
-	for _, a := range p.GetActions() {
-		if a.GetKind() != provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT ||
-			a.GetCryptoRuntime() != commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA {
-			continue
+	for _, a := range placedInjections(p, level) {
+		regs, blank := registrations(ActionConfig(a))
+		var why string
+		for _, r := range regs {
+			if !r.placeholder() {
+				continue
+			}
+			why = "provider_class is unset — the java.security fragment will contain a placeholder. Put the FQCN in the plan's provider_class, or replace the class name in the fragment before deploying."
+			if !isGenerated(a) {
+				why = fmt.Sprintf("`security.provider.%s` in the plan's config_artifact still holds a placeholder (%s) instead of a class name. Replace it with the FQCN before deploying.", r.slot, r.class)
+			}
+			break
 		}
-		out = append(out, fmt.Sprintf("action %s (node=%s): `security.provider.2` **takes over slot 2** — whatever was provider 2 (usually SunRsaSign on JDK defaults) drops off the list and its services move to the new provider. To avoid displacing it, renumber the entries below in the target's java.security first, then add this.",
-			a.GetId(), a.GetTargetNodeId()))
+		if len(regs) == 0 {
+			why = "the plan's config_artifact has no active security.provider.<n> line, so **deploying the fragment registers no provider**. Add the line, or pass --allow-incomplete if the provider is registered elsewhere."
+			if len(blank) > 0 {
+				// 빈 자리는 「등록 없음」에 그치지 않는다. JDK는 빈 자리에서 목록 읽기를 멈춘다(21·25에서 확인).
+				why = fmt.Sprintf("`security.provider.%s` in the plan's config_artifact ends up empty, so **deploying the fragment registers no provider**, and the JDK stops reading its provider list at that slot. Give it the class name, or remove the line.", blank[0])
+			}
+		}
+		if why != "" {
+			out = append(out, fmt.Sprintf("action %s (node=%s, provider=%q): %s",
+				a.GetId(), a.GetTargetNodeId(), a.GetProviderChoice(), why))
+		}
 	}
 	return out
 }
 
-func ProviderClassWarnings(p *provisioningv1.FinalizedPlan) []string {
-	var out []string
-	for _, a := range p.GetActions() {
-		if a.GetKind() != provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT {
-			continue
-		}
-		if a.GetCryptoRuntime() != commonv1.CryptoRuntime_CRYPTO_RUNTIME_JCA {
-			continue // OpenSSL은 모듈 경로만 있으면 됨 — FQCN 불필요.
-		}
-		if _, exact := providerClass(a.GetProviderChoice(), a.GetProviderClass()); !exact {
-			out = append(out, fmt.Sprintf(
-				"action %s (node=%s, provider=%q): provider_class is unset — the java.security fragment will contain a placeholder. Put the FQCN in the plan's provider_class, or replace the class name in the fragment before deploying.",
-				a.GetId(), a.GetTargetNodeId(), a.GetProviderChoice()))
+// placedInjections — 조각이 배치되는 JCA provider 주입 조치.
+func placedInjections(p *provisioningv1.FinalizedPlan, level provisioningv1.DeployAutomationLevel) []*provisioningv1.RemediationAction {
+	var out []*provisioningv1.RemediationAction
+	for _, a := range placedConfigs(p.GetActions(), level) {
+		if isJCA(a) && a.GetKind() == provisioningv1.RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT {
+			out = append(out, a)
 		}
 	}
 	return out

@@ -49,8 +49,22 @@ The playbook goes to stdout. Take it with `> provision.yml`.
 | `0` | the output came out and there are no blanks. With `--dsn`, it looks up each action's snapshot reference in the history and leaves it on the record (`pqcota-records` shows it as a `snapshot:` line) |
 | `1` | **refused**: this plan is not grounds for execution (not finalized, no approval, no action, approval cannot be verified, approval verification failed), or an action based only on source evidence has a reference that does not resolve (see below). Not a single line of playbook comes out, and no record is written |
 | `1` | also exit 1: the database connection, lookup or record write failed after the playbook was printed, so the playbook is already out |
-| `3` | **incomplete**: the output came out but has blanks. The target algorithm, an activation hook or the traceability evidence is empty, or **the shape of a snapshot reference is wrong** (caught even without `--dsn`), or **it was looked up with `--dsn` and is not in the history, or the snapshot found does not contain that finding**, or a `pqcota-snapshot-content/v1` content reference matches snapshots with different content (see below), or a source evidence reference on an action that also has runtime evidence did not resolve. Which one it is, is written by name on stderr |
+| `3` | **incomplete**: the output came out but has blanks. The config fragment that is placed does not turn on a group for the target or registers no provider (see below), an activation hook or the traceability evidence is empty, or **the shape of a snapshot reference is wrong** (caught even without `--dsn`), or **it was looked up with `--dsn` and is not in the history, or the snapshot found does not contain that finding**, or a `pqcota-snapshot-content/v1` content reference matches snapshots with different content (see below), or a source evidence reference on an action that also has runtime evidence did not resolve. Which one it is, is written by name on stderr |
 | `2` | the usage is wrong |
+
+**The warnings about the config fragment read the fragment that is placed** (from v0.29.1). When an action carries its own `config_artifact`, that text is judged, not the one the tool would have generated. An action at L1 places no fragment, so it gets none of these warnings.
+
+| In the plan's own fragment | OpenSSL | JCA (`java.security`) |
+|---|---|---|
+| The group line names a PQC group for the target | no warning | no warning |
+| The group line is commented out, or names no such group | incomplete | incomplete |
+| There is no group line | incomplete: before OpenSSL 3.5 a provider's group is offered only when `Groups` names it, and the plan does not say the version | provider injection: no warning, because the JDK's TLS does not read `jdk.tls.namedGroups` from `java.security`. Config-only: incomplete, because the fragment then does nothing |
+| No active `security.provider.<n>` line (the last value of a slot counts, and an empty one is no registration), or a placeholder class | not applicable | incomplete (provider injection) |
+| An active `security.provider.<n>` line | not applicable | a notice naming that slot; it does not change the exit status |
+
+In an OpenSSL list, `-name` removes a group named before it and `DEFAULT` counts as naming X25519MLKEM768, applied in order, so `DEFAULT:-X25519MLKEM768` is incomplete. A list written with commas is incomplete too, because OpenSSL ignores the whole line.
+
+The tool reads the lines, not how the file is loaded: it does not check that the `openssl.cnf` sections refer to one another, or what an `.include` brings in.
 
 `--rollback` goes through the same checks. Deleting files has nothing to do with the target algorithm, so that warning is not given, but not being able to undo the activation for lack of `deactivate` and `restart`, and having no basis to retrace what is being undone, are weighed the same as in the forward direction.
 
